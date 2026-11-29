@@ -15,8 +15,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _phoneController = TextEditingController(text: '0771234567');
-  final _pinController = TextEditingController(text: '1234');
+  final _phoneController = TextEditingController(text: '');
+  final _pinController = TextEditingController(text: '');
   bool _isLoading = false;
   bool _rememberMe = true;
   final AuthProvider _authProvider = AuthProvider();

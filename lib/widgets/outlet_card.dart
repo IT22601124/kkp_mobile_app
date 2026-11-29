@@ -110,22 +110,22 @@ class OutletCard extends StatelessWidget {
           const SizedBox(height: 14),
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onCheckIn,
-                  icon: const Icon(Icons.pin_drop_outlined, size: 16),
-                  label: const Text('Check In'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.amberWarning,
-                    side: const BorderSide(color: AppColors.amberWarning),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
+              // Expanded(
+              //   child: OutlinedButton.icon(
+              //     onPressed: onCheckIn,
+              //     icon: const Icon(Icons.pin_drop_outlined, size: 16),
+              //     label: const Text('Check In'),
+              //     style: OutlinedButton.styleFrom(
+              //       foregroundColor: AppColors.amberWarning,
+              //       side: const BorderSide(color: AppColors.amberWarning),
+              //       padding: const EdgeInsets.symmetric(vertical: 10),
+              //       shape: RoundedRectangleBorder(
+              //         borderRadius: BorderRadius.circular(10),
+              //       ),
+              //     ),
+              //   ),
+              // ),
+              // const SizedBox(width: 10),
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: onSell,

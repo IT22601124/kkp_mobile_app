@@ -1,11 +1,12 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../models/dsr_models.dart';
 import '../models/shop_model.dart';
+import '../provider/auth_provider.dart';
 import '../provider/shop_provider.dart';
 import '../provider/sales_provider.dart';
+import '../services/receipt_pdf_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/outlet_card.dart';
 import '../widgets/app_snack_bar.dart';
@@ -105,43 +106,17 @@ class _RouteOutletsScreenState extends State<RouteOutletsScreen> {
     );
   }
 
-  void _shareToWhatsApp(String shopName, String phone, String saleCode, double total, double paid, String paymentType) async {
-    final message = '''
-*Invoice Receipt*
-Shop: $shopName
-Transaction Code: $saleCode
-Total Amount: LKR ${total.toStringAsFixed(2)}
-Paid Amount: LKR ${paid.toStringAsFixed(2)}
-Payment Method: $paymentType
-
-Thank you for your business!
-''';
-
-    String? formattedPhone;
-    if (phone.isNotEmpty) {
-      String cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-      if (cleanPhone.startsWith('0') && cleanPhone.length == 10) {
-        cleanPhone = '94${cleanPhone.substring(1)}';
-      } else if (!cleanPhone.startsWith('94') && cleanPhone.length == 9) {
-        cleanPhone = '94$cleanPhone';
-      }
-      formattedPhone = cleanPhone;
-    }
-
-    Uri uri;
-    if (formattedPhone != null && formattedPhone.isNotEmpty) {
-      uri = Uri.parse('whatsapp://send?phone=$formattedPhone&text=${Uri.encodeComponent(message)}');
-    } else {
-      uri = Uri.parse('whatsapp://send?text=${Uri.encodeComponent(message)}');
-    }
-
+  Future<void> _shareReceiptPdf(ReceiptData receiptData) async {
     try {
-      bool launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
-      if (!launched) {
-        if (mounted) AppSnackBar.showError(context, message: 'Could not launch WhatsApp. Is it installed?');
-      }
+      await ReceiptPdfService.shareReceiptPdf(receiptData);
     } catch (e) {
-      if (mounted) AppSnackBar.showError(context, message: 'Failed to open WhatsApp');
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          title: 'PDF Share Failed',
+          message: 'Could not generate or share receipt PDF.',
+        );
+      }
     }
   }
 
@@ -149,11 +124,11 @@ Thank you for your business!
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) =>  Center(child:
-      LoadingAnimationWidget.hexagonDots(
-        color: AppColors.primaryOrange,
-        size: 38,
-      ),
+      builder: (ctx) => Center(
+        child: LoadingAnimationWidget.hexagonDots(
+          color: AppColors.primaryOrange,
+          size: 38,
+        ),
       ),
     );
 
@@ -161,7 +136,8 @@ Thank you for your business!
       final now = DateTime.now();
       final dateStr = DateTime(now.year, now.month, now.day).toIso8601String().split('T').first;
       final sales = await context.read<SalesProvider>().getSales(startDate: dateStr, endDate: dateStr);
-      
+      final user = mounted ? context.read<AuthProvider>().user : null;
+
       if (mounted) Navigator.pop(context); // pop loading
 
       // Find sale for this shop
@@ -170,7 +146,7 @@ Thank you for your business!
         final sDate = (s['sale_date'] ?? s['created_at'])?.toString().split('T').first;
         return sDate == dateStr;
       }).toList();
-      
+
       if (shopSales.isEmpty) {
         if (mounted) {
           AppSnackBar.showInfo(context, message: 'No sale recorded for ${outlet.shopName} today. Please issue a new invoice.', title: 'No Sale Found');
@@ -179,133 +155,206 @@ Thank you for your business!
         return;
       }
 
-      final latestSale = shopSales.first;
-      final saleCode = latestSale['sale_code'] ?? 'SALE-${latestSale['id']}';
-      
-      final amount = (latestSale['total_amount'] ?? latestSale['paid_amount'] ?? 0.0) is num
-            ? (latestSale['total_amount'] ?? latestSale['paid_amount'] ?? 0.0).toDouble()
-            : double.tryParse((latestSale['total_amount'] ?? latestSale['paid_amount'] ?? '0.0').toString()) ?? 0.0;
-            
-      final paid = (latestSale['paid_amount'] ?? 0.0) is num
-            ? (latestSale['paid_amount'] ?? 0.0).toDouble()
-            : double.tryParse((latestSale['paid_amount'] ?? '0.0').toString()) ?? 0.0;
+      double parseDouble(dynamic val) {
+        if (val == null) return 0.0;
+        if (val is num) return val.toDouble();
+        return double.tryParse(val.toString()) ?? 0.0;
+      }
 
-      final paymentType = latestSale['payment_type'] ?? 'Unknown';
+      final latestSale = shopSales.first;
+      final saleCode = (latestSale['sale_code'] ?? 'SALE-${latestSale['id']}').toString();
+      final amount = parseDouble(latestSale['total_amount'] ?? latestSale['paid_amount']);
+      final paid = parseDouble(latestSale['paid_amount']);
+      final discount = parseDouble(latestSale['discount']);
+      final tax = parseDouble(latestSale['tax']);
+      final rawPaymentType = (latestSale['payment_type'] ?? 'Unknown').toString();
+      final paymentType = rawPaymentType == 'ONLINE' ? 'BANK TRANSFER' : rawPaymentType;
+      final refNo = latestSale['reference_number']?.toString();
+      final notes = latestSale['notes']?.toString();
+
+      String? bankInfo;
+      if (latestSale['bank_account'] is Map) {
+        final bankMap = latestSale['bank_account'] as Map;
+        final bName = bankMap['bank_name']?.toString() ?? bankMap['name']?.toString() ?? '';
+        final accNo = bankMap['account_number']?.toString() ?? '';
+        if (bName.isNotEmpty) {
+          bankInfo = accNo.isNotEmpty ? '$bName ($accNo)' : bName;
+        }
+      }
+
+      DateTime saleDateTime = DateTime.now();
+      final rawDate = (latestSale['sale_date'] ?? latestSale['created_at'])?.toString();
+      if (rawDate != null && rawDate.isNotEmpty) {
+        saleDateTime = DateTime.tryParse(rawDate) ?? DateTime.now();
+      }
+
+      final receiptData = ReceiptData(
+        saleCode: saleCode,
+        shopName: outlet.shopName,
+        ownerName: outlet.ownerName.isNotEmpty ? outlet.ownerName : null,
+        shopPhone: outlet.phone.isNotEmpty ? outlet.phone : null,
+        shopAddress: outlet.address.isNotEmpty ? outlet.address : null,
+        totalAmount: amount,
+        paidAmount: paid,
+        discount: discount,
+        tax: tax,
+        paymentType: paymentType,
+        bankInfo: bankInfo,
+        refNo: (refNo != null && refNo.isNotEmpty) ? refNo : null,
+        notes: (notes != null && notes.isNotEmpty) ? notes : null,
+        dateTime: saleDateTime,
+        repName: user?.repProfile?.name ?? user?.name,
+        repCode: user?.repProfile?.repCode,
+        repPhone: user?.repProfile?.phone ?? user?.phone,
+        branchName: user?.repProfile?.branchName,
+        items: ReceiptPdfService.parseItemsFromSaleMap(latestSale),
+      );
 
       if (!mounted) return;
 
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (ctx) => Scaffold(
-            backgroundColor: Colors.white,
-            appBar: AppBar(
-              backgroundColor: Colors.white,
-              elevation: 0,
-              iconTheme: const IconThemeData(color: Colors.black),
-              title: const Text(
-                'Sale Receipt',
-                style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
-              ),
-              centerTitle: true,
-            ),
-            body: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.receipt_long, size: 64, color: Colors.black87),
-                    const SizedBox(height: 16),
-                    Text(
-                      outlet.shopName,
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.black,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    if (outlet.phone.isNotEmpty)
-                      Text(
-                        outlet.phone,
-                        style: const TextStyle(fontSize: 14, color: Colors.black54),
-                      ),
-                    const SizedBox(height: 32),
-                    
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8F9FA),
-                        border: Border.all(color: Colors.grey.shade300, width: 1.5),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Column(
-                        children: [
-                          _buildReceiptRow('Receipt No', saleCode, isBold: true),
-                          const SizedBox(height: 12),
-                          _buildReceiptRow('Payment Method', paymentType),
-                          const SizedBox(height: 12),
-                          _buildReceiptRow('Date & Time', '${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}'),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 16.0),
-                            child: Divider(color: Colors.grey, thickness: 1),
+          builder: (ctx) {
+            bool isSharingPdf = false;
+            return StatefulBuilder(
+              builder: (ctx, setReceiptState) => Scaffold(
+                backgroundColor: Colors.white,
+                appBar: AppBar(
+                  backgroundColor: Colors.white,
+                  elevation: 0,
+                  iconTheme: const IconThemeData(color: Colors.black),
+                  title: const Text(
+                    'Sale Receipt',
+                    style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+                  ),
+                  centerTitle: true,
+                ),
+                body: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.receipt_long, size: 64, color: Colors.black87),
+                        const SizedBox(height: 16),
+                        Text(
+                          outlet.shopName,
+                          style: const TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.black,
                           ),
-                          _buildReceiptRow('Total Amount', 'LKR ${amount.toStringAsFixed(2)}', isBold: true, isLarge: true),
-                          const SizedBox(height: 8),
-                          _buildReceiptRow('Paid Amount', 'LKR ${paid.toStringAsFixed(2)}'),
-                          const SizedBox(height: 8),
-                          _buildReceiptRow('Balance Due', 'LKR ${(amount - paid).clamp(0.0, double.infinity).toStringAsFixed(2)}', isHighlight: true),
-                        ],
-                      ),
-                    ),
-                    
-                    const Spacer(),
-                    
-                    const Text(
-                      'Thank you for your business!',
-                      style: TextStyle(fontStyle: FontStyle.italic, color: Colors.black54, fontSize: 14),
-                    ),
-                    const SizedBox(height: 24),
+                          textAlign: TextAlign.center,
+                        ),
+                        if (outlet.phone.isNotEmpty)
+                          Text(
+                            outlet.phone,
+                            style: const TextStyle(fontSize: 14, color: Colors.black54),
+                          ),
+                        const SizedBox(height: 32),
 
-                    // WhatsApp Share Button
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: ElevatedButton.icon(
-                        onPressed: () => _shareToWhatsApp(outlet.shopName, outlet.phone, saleCode, amount, paid, paymentType),
-                        icon: const Icon(Icons.chat, color: Colors.white),
-                        label: const Text(
-                          'Share to WhatsApp',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8F9FA),
+                            border: Border.all(color: Colors.grey.shade300, width: 1.5),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            children: [
+                              _buildReceiptRow('Receipt No', saleCode, isBold: true),
+                              const SizedBox(height: 12),
+                              _buildReceiptRow('Payment Method', paymentType),
+                              if (bankInfo != null && bankInfo.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                _buildReceiptRow('Bank', bankInfo),
+                              ],
+                              if (refNo != null && refNo.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                _buildReceiptRow('Ref No', refNo),
+                              ],
+                              const SizedBox(height: 12),
+                              _buildReceiptRow('Date & Time', '${saleDateTime.day}/${saleDateTime.month}/${saleDateTime.year}'),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 16.0),
+                                child: Divider(color: Colors.grey, thickness: 1),
+                              ),
+                              _buildReceiptRow('Total Amount', 'LKR ${amount.toStringAsFixed(2)}', isBold: true, isLarge: true),
+                              const SizedBox(height: 8),
+                              _buildReceiptRow('Paid Amount', 'LKR ${paid.toStringAsFixed(2)}'),
+                              const SizedBox(height: 8),
+                              _buildReceiptRow('Balance Due', 'LKR ${(amount - paid).clamp(0.0, double.infinity).toStringAsFixed(2)}', isHighlight: true),
+                            ],
+                          ),
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF25D366), // WhatsApp Brand Color
-                          elevation: 2,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+
+                        const Spacer(),
+
+                        const Text(
+                          'Thank you for your business!',
+                          style: TextStyle(fontStyle: FontStyle.italic, color: Colors.black54, fontSize: 14),
                         ),
-                      ),
+                        const SizedBox(height: 24),
+
+                        // Share PDF to WhatsApp Button
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: ElevatedButton.icon(
+                            onPressed: isSharingPdf
+                                ? null
+                                : () async {
+                                    setReceiptState(() => isSharingPdf = true);
+                                    await _shareReceiptPdf(receiptData);
+                                    if (ctx.mounted) {
+                                      setReceiptState(() => isSharingPdf = false);
+                                    }
+                                  },
+                            icon: isSharingPdf
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.picture_as_pdf, color: Colors.white),
+                            label: Text(
+                              isSharingPdf ? 'Generating PDF...' : 'Share PDF to WhatsApp',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF25D366), // WhatsApp Brand Color
+                              disabledBackgroundColor: const Color(0xFF25D366).withAlpha((0.6 * 255).toInt()),
+                              elevation: 2,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 54,
+                          child: TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            style: TextButton.styleFrom(
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            ),
+                            child: const Text(
+                              'Back to Route Outlets',
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 54,
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        style: TextButton.styleFrom(
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        ),
-                        child: const Text(
-                          'Back to Route Outlets',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       );
 
@@ -320,6 +369,7 @@ Thank you for your business!
   Widget _buildReceiptRow(String label, String value, {bool isBold = false, bool isLarge = false, bool isHighlight = false}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
@@ -329,12 +379,16 @@ Thank you for your business!
             color: Colors.black54,
           ),
         ),
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: isLarge ? 18 : 14,
-            fontWeight: (isBold || isHighlight) ? FontWeight.w900 : FontWeight.bold,
-            color: isHighlight ? AppColors.roseDanger : Colors.black87,
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              fontSize: isLarge ? 18 : 14,
+              fontWeight: (isBold || isHighlight) ? FontWeight.w900 : FontWeight.bold,
+              color: isHighlight ? AppColors.roseDanger : Colors.black87,
+            ),
           ),
         ),
       ],

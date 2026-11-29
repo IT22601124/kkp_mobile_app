@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:provider/provider.dart';
 import '../dio/dio_client.dart';
@@ -39,183 +40,48 @@ class _RequestStockScreenState extends State<RequestStockScreen> {
   }
 
   void _openQuantitySelector(BranchStockModel item) {
-    int existingIdx = _requisitionCart.indexWhere((c) => c['itemId'] == item.itemId);
-    int currentQty = existingIdx != -1 ? (_requisitionCart[existingIdx]['requestedQty'] as int) : 10;
+    final existingIdx = _requisitionCart.indexWhere((c) => c['itemId'] == item.itemId);
+    final currentQty = existingIdx != -1 ? (_requisitionCart[existingIdx]['requestedQty'] as int) : 10;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    showModalBottomSheet(
+    showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
       backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) {
-        int selectedQty = currentQty;
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final lineTotal = selectedQty * item.unitPrice;
+      builder: (ctx) => _QuantitySelectorSheet(
+        item: item,
+        initialQty: currentQty,
+        isExisting: existingIdx != -1,
+        isDark: isDark,
+      ),
+    ).then((selectedQty) {
+      if (selectedQty != null && selectedQty > 0 && mounted) {
+        _addToCart(item, selectedQty);
+      }
+    });
+  }
 
-            return Padding(
-              padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.itemName,
-                            style: TextStyle(
-                              fontSize: 16,
-                              color: isDark ? AppColors.darkTextMain : AppColors.lightTextMain,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Code: ${item.itemCode} • Hub Stock: ${item.quantity} u',
-                            style: const TextStyle(fontSize: 12, color: AppColors.amberWarning, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 20),
+  void _showEditCartQuantityDialog(int index) {
+    final line = _requisitionCart[index];
+    final currentQty = line['requestedQty'] as int;
 
-                  // Unit Price
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Unit Selling Price:', style: TextStyle(fontSize: 13, color: AppColors.darkTextSub)),
-                      Text('LKR ${item.unitPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.emeraldSuccess)),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Quantity Selector with - and +
-                  const Text('Select Requisition Quantity:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.darkTextSub)),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      InkWell(
-                        onTap: () {
-                          if (selectedQty > 1) {
-                            setModalState(() => selectedQty--);
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: isDark ? AppColors.darkInput : AppColors.lightInput,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.amberWarning.withOpacity(0.5)),
-                          ),
-                          child: const Icon(Icons.remove, size: 20, color: AppColors.amberWarning),
-                        ),
-                      ),
-                      Container(
-                        width: 100,
-                        margin: const EdgeInsets.symmetric(horizontal: 16),
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.darkBg : AppColors.lightBg,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.amberWarning),
-                        ),
-                        child: Text(
-                          '$selectedQty',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.amberWarning),
-                        ),
-                      ),
-                      InkWell(
-                        onTap: () {
-                          setModalState(() => selectedQty++);
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: isDark ? AppColors.darkInput : AppColors.lightInput,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.amberWarning.withOpacity(0.5)),
-                          ),
-                          child: const Icon(Icons.add, size: 20, color: AppColors.amberWarning),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Quick Quantity Preset Buttons
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [10, 25, 50, 100, 250].map((preset) {
-                      return OutlinedButton(
-                        onPressed: () {
-                          setModalState(() => selectedQty = preset);
-                        },
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          side: BorderSide(color: selectedQty == preset ? AppColors.amberWarning : (isDark ? AppColors.darkBorder : AppColors.lightBorder)),
-                          backgroundColor: selectedQty == preset ? AppColors.amberWarning.withOpacity(0.15) : null,
-                        ),
-                        child: Text('+$preset', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: selectedQty == preset ? AppColors.amberWarning : (isDark ? AppColors.darkTextMain : AppColors.lightTextMain))),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Total Line Subtotal & Add Button
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Line Estimated Value:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                      Text(
-                        'LKR ${lineTotal.toStringAsFixed(2)}',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.amberWarning),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _addToCart(item, selectedQty);
-                      },
-                      icon: const Icon(Icons.add_shopping_cart, size: 18),
-                      label: Text(
-                        existingIdx != -1 ? 'Update Item Quantity in Requisition' : 'Add Item to Requisition Order',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.amberWarning,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
+    showDialog<int>(
+      context: context,
+      builder: (ctx) => _EditCartQuantityDialog(
+        itemName: line['itemName']?.toString() ?? 'Edit Quantity',
+        initialQty: currentQty,
+      ),
+    ).then((parsed) {
+      if (parsed == null || !mounted) return;
+      if (parsed > 0) {
+        setState(() => _requisitionCart[index]['requestedQty'] = parsed);
+      } else {
+        _removeFromCart(index);
+      }
+    });
   }
 
   void _addToCart(BranchStockModel item, int quantity) {
@@ -547,7 +413,24 @@ class _RequestStockScreenState extends State<RequestStockScreen> {
                                         });
                                       },
                                     ),
-                                    Text('$qty', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                                    InkWell(
+                                      onTap: () => _showEditCartQuantityDialog(index),
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Container(
+                                        constraints: const BoxConstraints(minWidth: 38),
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: isDark ? AppColors.darkBg : AppColors.lightBg,
+                                          borderRadius: BorderRadius.circular(8),
+                                          border: Border.all(color: AppColors.amberWarning.withValues(alpha: 0.6)),
+                                        ),
+                                        child: Text(
+                                          '$qty',
+                                          textAlign: TextAlign.center,
+                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                                        ),
+                                      ),
+                                    ),
                                     IconButton(
                                       constraints: const BoxConstraints(),
                                       padding: const EdgeInsets.all(4),
@@ -649,6 +532,346 @@ class _RequestStockScreenState extends State<RequestStockScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _QuantitySelectorSheet extends StatefulWidget {
+  final BranchStockModel item;
+  final int initialQty;
+  final bool isExisting;
+  final bool isDark;
+
+  const _QuantitySelectorSheet({
+    required this.item,
+    required this.initialQty,
+    required this.isExisting,
+    required this.isDark,
+  });
+
+  @override
+  State<_QuantitySelectorSheet> createState() => _QuantitySelectorSheetState();
+}
+
+class _QuantitySelectorSheetState extends State<_QuantitySelectorSheet> {
+  late int _selectedQty;
+  late final TextEditingController _qtyController;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedQty = widget.initialQty;
+    _qtyController = TextEditingController(text: '$_selectedQty');
+  }
+
+  @override
+  void dispose() {
+    _qtyController.dispose();
+    super.dispose();
+  }
+
+  void _syncQuantity(int newQty) {
+    setState(() {
+      _selectedQty = newQty;
+      final text = '$newQty';
+      _qtyController.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lineTotal = _selectedQty * widget.item.unitPrice;
+    final isValidQty = _selectedQty > 0;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(context).viewInsets.bottom + 20),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.item.itemName,
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: widget.isDark ? AppColors.darkTextMain : AppColors.lightTextMain,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Code: ${widget.item.itemCode} • Hub Stock: ${widget.item.quantity} u',
+                        style: const TextStyle(fontSize: 12, color: AppColors.amberWarning, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+
+            // Unit Price
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Unit Selling Price:', style: TextStyle(fontSize: 13, color: AppColors.darkTextSub)),
+                Text(
+                  'LKR ${widget.item.unitPrice.toStringAsFixed(2)}',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.emeraldSuccess),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Quantity Selector with -, keyboard input, and +
+            const Text('Select or Type Requisition Quantity:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.darkTextSub)),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                InkWell(
+                  onTap: () {
+                    if (_selectedQty > 1) {
+                      _syncQuantity(_selectedQty - 1);
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: widget.isDark ? AppColors.darkInput : AppColors.lightInput,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.amberWarning.withValues(alpha: 0.5)),
+                    ),
+                    child: const Icon(Icons.remove, size: 20, color: AppColors.amberWarning),
+                  ),
+                ),
+                Container(
+                  width: 116,
+                  margin: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: widget.isDark ? AppColors.darkBg : AppColors.lightBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: isValidQty ? AppColors.amberWarning : AppColors.roseDanger,
+                    ),
+                  ),
+                  child: TextField(
+                    controller: _qtyController,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    textAlign: TextAlign.center,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(6),
+                    ],
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.amberWarning,
+                    ),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      filled: false,
+                      hintText: '0',
+                      contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                    onTap: () {
+                      _qtyController.selection = TextSelection(
+                        baseOffset: 0,
+                        extentOffset: _qtyController.text.length,
+                      );
+                    },
+                    onChanged: (val) {
+                      final parsed = int.tryParse(val.trim()) ?? 0;
+                      setState(() => _selectedQty = parsed);
+                    },
+                    onSubmitted: (_) {
+                      if (_selectedQty > 0) {
+                        Navigator.pop(context, _selectedQty);
+                      }
+                    },
+                  ),
+                ),
+                InkWell(
+                  onTap: () {
+                    _syncQuantity(_selectedQty + 1);
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: widget.isDark ? AppColors.darkInput : AppColors.lightInput,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.amberWarning.withValues(alpha: 0.5)),
+                    ),
+                    child: const Icon(Icons.add, size: 20, color: AppColors.amberWarning),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            // Quick Quantity Preset Buttons
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [10, 25, 50, 100, 250].map((preset) {
+                return OutlinedButton(
+                  onPressed: () => _syncQuantity(preset),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    side: BorderSide(
+                      color: _selectedQty == preset
+                          ? AppColors.amberWarning
+                          : (widget.isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                    ),
+                    backgroundColor: _selectedQty == preset ? AppColors.amberWarning.withValues(alpha: 0.15) : null,
+                  ),
+                  child: Text(
+                    '+$preset',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: _selectedQty == preset
+                          ? AppColors.amberWarning
+                          : (widget.isDark ? AppColors.darkTextMain : AppColors.lightTextMain),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 20),
+
+            // Total Line Subtotal & Add Button
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Line Estimated Value:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                Text(
+                  'LKR ${lineTotal.toStringAsFixed(2)}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.amberWarning),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: isValidQty ? () => Navigator.pop(context, _selectedQty) : null,
+                icon: const Icon(Icons.add_shopping_cart, size: 18),
+                label: Text(
+                  widget.isExisting ? 'Update Item Quantity in Requisition' : 'Add Item to Requisition Order',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.amberWarning,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EditCartQuantityDialog extends StatefulWidget {
+  final String itemName;
+  final int initialQty;
+
+  const _EditCartQuantityDialog({
+    required this.itemName,
+    required this.initialQty,
+  });
+
+  @override
+  State<_EditCartQuantityDialog> createState() => _EditCartQuantityDialogState();
+}
+
+class _EditCartQuantityDialogState extends State<_EditCartQuantityDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: '${widget.initialQty}');
+    _controller.selection = TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final parsed = int.tryParse(_controller.text.trim()) ?? 0;
+    Navigator.pop(context, parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        widget.itemName,
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.done,
+        textAlign: TextAlign.center,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(6),
+        ],
+        style: const TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.bold,
+          color: AppColors.amberWarning,
+        ),
+        decoration: const InputDecoration(
+          labelText: 'Quantity',
+          hintText: 'Enter quantity',
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.amberWarning,
+            foregroundColor: Colors.white,
+          ),
+          child: const Text('Update'),
+        ),
+      ],
     );
   }
 }

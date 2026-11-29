@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:kkp_rep_mobile_app/provider/auth_provider.dart';
 import 'package:kkp_rep_mobile_app/provider/shop_provider.dart';
 import 'package:kkp_rep_mobile_app/provider/item_provider.dart';
@@ -21,6 +23,49 @@ import 'screens/login_screen.dart';
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await FirebaseService.initialize();
   debugPrint('Handling background FCM message: ${message.messageId}');
+
+  final notification = message.notification;
+  final title = notification?.title ?? message.data['title']?.toString();
+  final body = notification?.body ?? message.data['body']?.toString() ?? message.data['message']?.toString();
+
+  if (title != null || body != null) {
+    try {
+      final FlutterLocalNotificationsPlugin localNotifications = FlutterLocalNotificationsPlugin();
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidInit);
+      await localNotifications.initialize(initSettings);
+
+      const androidChannel = AndroidNotificationChannel(
+        'high_importance_channel',
+        'High Importance Notifications',
+        description: 'This channel is used for important notifications.',
+        importance: Importance.high,
+        playSound: true,
+        enableVibration: true,
+      );
+
+      await localNotifications.show(
+        message.messageId?.hashCode ?? message.hashCode,
+        title ?? 'Notification',
+        body ?? '',
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            androidChannel.id,
+            androidChannel.name,
+            channelDescription: androidChannel.description,
+            icon: '@mipmap/ic_launcher',
+            importance: Importance.max,
+            priority: Priority.high,
+            playSound: true,
+            enableVibration: true,
+          ),
+        ),
+        payload: jsonEncode(message.data),
+      );
+    } catch (e) {
+      debugPrint('Error showing background notification: $e');
+    }
+  }
 }
 
 void main() async {

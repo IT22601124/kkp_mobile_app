@@ -264,24 +264,29 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
           stops: const [0.0, 0.42, 1.0],
         ),
       ),
-      child: RefreshIndicator(
-        onRefresh: () => _loadDashboardData(forceRefresh: true),
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedBuilder(
-                animation: _notificationInbox,
-                builder: (context, _) => ProfileHeaderWidget(
-                  isDarkMode: widget.isDarkMode,
-                  onToggleTheme: widget.onToggleTheme,
-                  isKeepTheme: true,
-                ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: AnimatedBuilder(
+              animation: _notificationInbox,
+              builder: (context, _) => ProfileHeaderWidget(
+                isDarkMode: widget.isDarkMode,
+                onToggleTheme: widget.onToggleTheme,
+                isKeepTheme: true,
               ),
-              const SizedBox(height: 12),
-              _buildSalesHero(
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () => _loadDashboardData(forceRefresh: true),
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildSalesHero(
                 monthlyRevenue: monthlyRevenue,
                 todayRevenue: todayRevenue,
                 monthlyTarget: _monthlyTarget,
@@ -640,9 +645,12 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                       },
                     ),
               const SizedBox(height: 80), // Padding for bottom nav / FAB
-            ],
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

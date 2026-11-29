@@ -42,6 +42,7 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>whatsapp</string>
+		<string>comgooglemaps</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

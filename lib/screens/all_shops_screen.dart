@@ -1,6 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/shop_model.dart';
 import '../provider/auth_provider.dart';
 import '../provider/shop_provider.dart';
@@ -73,6 +75,82 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
             const SnackBar(content: Text('Failed to delete shop'), backgroundColor: AppColors.roseDanger),
           );
         }
+      }
+    }
+  }
+
+  Future<void> _openGoogleMapsDirections(ShopModel shop) async {
+    final hasCoordinates = shop.latitude != 0.0 || shop.longitude != 0.0;
+    final trimmedAddress = shop.address.trim();
+
+    if (!hasCoordinates && trimmedAddress.isEmpty) {
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          title: 'Location Unavailable',
+          message: 'No GPS coordinates or address available for this shop.',
+        );
+      }
+      return;
+    }
+
+    final destination = hasCoordinates
+        ? '${shop.latitude},${shop.longitude}'
+        : trimmedAddress;
+
+    final googleMapsWebUri = Uri.https(
+      'www.google.com',
+      '/maps/dir/',
+      {
+        'api': '1',
+        'destination': destination,
+        'travelmode': 'driving',
+      },
+    );
+
+    try {
+      bool launched = false;
+
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        final iosGoogleMapsUri = Uri.parse(
+          'comgooglemaps://?daddr=${Uri.encodeComponent(destination)}&directionsmode=driving',
+        );
+        if (await canLaunchUrl(iosGoogleMapsUri)) {
+          launched = await launchUrl(
+            iosGoogleMapsUri,
+            mode: LaunchMode.externalApplication,
+          );
+        }
+      }
+
+      if (!launched) {
+        launched = await launchUrl(
+          googleMapsWebUri,
+          mode: LaunchMode.externalApplication,
+        );
+      }
+
+      if (!launched) {
+        launched = await launchUrl(
+          googleMapsWebUri,
+          mode: LaunchMode.platformDefault,
+        );
+      }
+
+      if (!launched && mounted) {
+        AppSnackBar.showError(
+          context,
+          title: 'Unable to Open Maps',
+          message: 'Could not open Google Maps on this device.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          title: 'Unable to Open Maps',
+          message: 'Failed to launch Google Maps.',
+        );
       }
     }
   }
@@ -227,11 +305,11 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                 _buildInfoTile(Icons.location_on_outlined, 'Address', shop.address.isNotEmpty ? shop.address : 'Not Specified', isDark),
                 _buildInfoTile(Icons.alt_route, 'Assigned Route', 'Route #${shop.routeId}', isDark),
                 
-                if (shop.latitude != null && shop.longitude != null)
+                if (shop.latitude != 0.0 || shop.longitude != 0.0)
                   _buildInfoTile(
                     Icons.my_location,
                     'GPS Coordinates',
-                    'Lat: ${shop.latitude?.toStringAsFixed(5)}, Lng: ${shop.longitude?.toStringAsFixed(5)}',
+                    'Lat: ${shop.latitude.toStringAsFixed(5)}, Lng: ${shop.longitude.toStringAsFixed(5)}',
                     isDark,
                   ),
 
@@ -240,6 +318,23 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                 // Action Buttons
                 Row(
                   children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          _openGoogleMapsDirections(shop);
+                        },
+                        icon: const Icon(Icons.directions, size: 18),
+                        label: const Text('Directions'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.cyanAccent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: ElevatedButton.icon(
                         onPressed: () => Navigator.pop(ctx),
