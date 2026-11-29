@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
@@ -37,6 +38,37 @@ class SalesProvider extends ChangeNotifier {
     return getSales(startDate: startDate, endDate: endDate);
   }
 
+  Future<String> uploadBankSlip(String filePath) async {
+    final normalizedPath = filePath.replaceAll('\\', '/');
+    final fileName = normalizedPath.split('/').last;
+    final formData = FormData.fromMap({
+      'bank_slip': await MultipartFile.fromFile(
+        filePath,
+        filename: fileName.isNotEmpty ? fileName : 'bank_slip.jpg',
+      ),
+    });
+
+    final response = await _dioClient.post(
+      ApiRoutes.uploadBankSlipUrl,
+      data: formData,
+    );
+
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final body = response.data;
+      String? slipPath;
+      if (body is Map) {
+        final data = body['data'] is Map ? body['data'] as Map : body;
+        slipPath = (data['slip_path'] ?? data['path'] ?? data['slip_image'])
+            ?.toString();
+      }
+      if (slipPath != null && slipPath.isNotEmpty) {
+        return slipPath;
+      }
+    }
+
+    throw Exception('Server did not return a stored bank slip path.');
+  }
+
   Future<Map<String, dynamic>?> createSale({
     required int shopId,
     int? branchId,
@@ -46,6 +78,7 @@ class SalesProvider extends ChangeNotifier {
     int? bankAccountId,
     String? referenceNumber,
     String? bankSlip,
+    String? bankSlipFilePath,
     String status = 'COMPLETED',
     double discount = 0.0,
     double tax = 0.0,
@@ -57,6 +90,31 @@ class SalesProvider extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
     try {
+      String? resolvedBankSlip = bankSlip;
+      if ((resolvedBankSlip == null ||
+              resolvedBankSlip.isEmpty ||
+              resolvedBankSlip.startsWith('data:image/')) &&
+          bankSlipFilePath != null &&
+          bankSlipFilePath.isNotEmpty) {
+        resolvedBankSlip = await uploadBankSlip(bankSlipFilePath);
+      }
+
+      List<Map<String, dynamic>>? resolvedPayments;
+      if (payments != null && payments.isNotEmpty) {
+        resolvedPayments = [];
+        for (final entry in payments) {
+          final copy = Map<String, dynamic>.from(entry);
+          final localFilePath = copy.remove('slip_file_path')?.toString();
+          final existingSlip = copy['slip_image']?.toString();
+          if ((existingSlip == null || existingSlip.isEmpty) &&
+              localFilePath != null &&
+              localFilePath.isNotEmpty) {
+            copy['slip_image'] = await uploadBankSlip(localFilePath);
+          }
+          resolvedPayments.add(copy);
+        }
+      }
+
       final payload = <String, dynamic>{
         'shop_id': shopId,
         'branch_id': ?branchId,
@@ -66,14 +124,16 @@ class SalesProvider extends ChangeNotifier {
         'bank_account_id': ?bankAccountId,
         if (referenceNumber != null && referenceNumber.isNotEmpty)
           'reference_number': referenceNumber,
-        if (bankSlip != null && bankSlip.isNotEmpty) 'bank_slip': bankSlip,
+        if (resolvedBankSlip != null && resolvedBankSlip.isNotEmpty)
+          'bank_slip': resolvedBankSlip,
         'status': status,
         'discount': discount,
         'tax': tax,
         'paid_amount': paidAmount,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
         'items': items,
-        if (payments != null && payments.isNotEmpty) 'payments': payments,
+        if (resolvedPayments != null && resolvedPayments.isNotEmpty)
+          'payments': resolvedPayments,
       };
 
       final response = await _dioClient.post(ApiRoutes.salesUrl, data: payload);

@@ -8,6 +8,7 @@ class BankAccountProvider extends ChangeNotifier {
   final DioClient _dioClient = DioClient();
   List<BankAccountModel> listBankAccounts = [];
   BankAccountModel? selectedBankAccount;
+  int? loadedBranchId;
 
   BankAccountProvider() {
     // Initialized empty - will load real accounts from backend API
@@ -25,11 +26,14 @@ class BankAccountProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<List<BankAccountModel>> getBankAccounts() async {
+  Future<List<BankAccountModel>> getBankAccounts({int? branchId}) async {
     isLoading = true;
     notifyListeners();
     try {
-      final response = await _dioClient.get(ApiRoutes.activeBankAccountsUrl);
+      final response = await _dioClient.get(
+        ApiRoutes.activeBankAccountsUrl,
+        queryParameters: branchId != null ? {'branch_id': branchId} : null,
+      );
       if (response.statusCode == 200) {
         final data = response.data;
         List<dynamic> accountsJson = [];
@@ -56,14 +60,17 @@ class BankAccountProvider extends ChangeNotifier {
           }
         }
 
-        if (accountsJson.isNotEmpty) {
-          listBankAccounts = accountsJson
-              .map(
-                (j) => BankAccountModel.fromJson(Map<String, dynamic>.from(j)),
-              )
-              .toList();
+        final parsed = accountsJson
+            .map((j) => BankAccountModel.fromJson(Map<String, dynamic>.from(j)))
+            .toList();
 
-          // Retain selection or select default
+        listBankAccounts = branchId != null
+            ? parsed.where((acc) => acc.branchId == branchId).toList()
+            : parsed;
+        loadedBranchId = branchId;
+
+        if (listBankAccounts.isNotEmpty) {
+          // Retain selection if still in branch list, otherwise pick default/first
           if (selectedBankAccount != null) {
             final match = listBankAccounts.where(
               (b) => b.id == selectedBankAccount!.id,
@@ -82,13 +89,13 @@ class BankAccountProvider extends ChangeNotifier {
               orElse: () => listBankAccounts.first,
             );
           }
+        } else {
+          selectedBankAccount = null;
         }
       }
     } catch (e) {
-      debugPrint(
-        'Failed to load bank accounts from API, using default 4 accounts: $e',
-      );
-      // Keep empty if API failed to prevent invalid IDs
+      debugPrint('Failed to load bank accounts from API: $e');
+      listBankAccounts = [];
       selectedBankAccount = null;
     } finally {
       isLoading = false;

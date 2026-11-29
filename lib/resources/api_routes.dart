@@ -27,6 +27,7 @@ class ApiRoutes {
       'mobile/daily-settlement/history';
   static const String mobileTargetUrl = 'mobile/target';
   static const String salesUrl = 'sales';
+  static const String uploadBankSlipUrl = 'mobile/upload-bank-slip';
   static const String stockRequestsUrl = 'mobile/stock-requests';
   static const String activeBankAccountsUrl = 'mobile/bank-accounts/active';
 }

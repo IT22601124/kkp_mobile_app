@@ -1,5 +1,6 @@
 class BankAccountModel {
   final int id;
+  final int? branchId;
   final String bankName;
   final String accountNumber;
   final String accountName;
@@ -9,6 +10,7 @@ class BankAccountModel {
 
   BankAccountModel({
     required this.id,
+    this.branchId,
     required this.bankName,
     required this.accountNumber,
     required this.accountName,
@@ -18,8 +20,14 @@ class BankAccountModel {
   });
 
   factory BankAccountModel.fromJson(Map<String, dynamic> json) {
+    final rawBranchId = json['branch_id'] ?? json['branchId'] ?? (json['branch'] is Map ? json['branch']['id'] : null);
+    final int? parsedBranchId = rawBranchId == null
+        ? null
+        : (rawBranchId is int ? rawBranchId : int.tryParse(rawBranchId.toString()));
+
     return BankAccountModel(
       id: json['id'] is int ? json['id'] : int.tryParse(json['id']?.toString() ?? '0') ?? 0,
+      branchId: parsedBranchId,
       bankName: json['bank_name'] ?? json['bankName'] ?? 'Bank',
       accountNumber: json['account_number'] ?? json['accountNumber'] ?? '',
       accountName: json['account_name'] ?? json['accountName'] ?? '',
@@ -34,6 +42,7 @@ class BankAccountModel {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'branch_id': branchId,
       'bank_name': bankName,
       'account_number': accountNumber,
       'account_name': accountName,

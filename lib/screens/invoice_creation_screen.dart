@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
@@ -91,6 +90,11 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                 authProvider.user?.repProfile?.id ??
                 0;
             if (id > 0) itemProvider.getRepStocks(id);
+            if (mounted) {
+              context.read<BankAccountProvider>().getBankAccounts(
+                branchId: authProvider.user?.repProfile?.branchId,
+              );
+            }
           });
         }
       } else {
@@ -105,7 +109,9 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
         context,
         listen: false,
       );
-      bankAccountProvider.getBankAccounts();
+      bankAccountProvider.getBankAccounts(
+        branchId: authProvider.user?.repProfile?.branchId,
+      );
     });
   }
 
@@ -486,7 +492,8 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
     final notesController = TextEditingController();
     int? selectedBankAccountId;
     XFile? selectedSlipFile;
-    String? selectedSlipBase64;
+    String? uploadedSlipPath;
+    bool isUploadingSlip = false;
 
     List<Map<String, dynamic>> splitPayments = [
       {
@@ -496,6 +503,9 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
         ),
         'reference_number': '',
         'bank_account_id': null,
+        'slip_file': null,
+        'slip_path': null,
+        'is_uploading_slip': false,
       },
     ];
 
@@ -513,8 +523,10 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
               context,
               listen: false,
             );
+            final repBranchId = context.read<AuthProvider>().user?.repProfile?.branchId;
 
             Future<void> pickSlipImage(ImageSource source) async {
+              final salesProvider = context.read<SalesProvider>();
               try {
                 final picker = ImagePicker();
                 final picked = await picker.pickImage(
@@ -523,18 +535,93 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                   maxHeight: 1600,
                   imageQuality: 85,
                 );
-                if (picked != null) {
-                  final bytes = await picked.readAsBytes();
-                  final ext = picked.path.split('.').last.toLowerCase();
-                  final mime = (ext == 'png') ? 'image/png' : 'image/jpeg';
-                  final b64 = 'data:$mime;base64,${base64Encode(bytes)}';
+                if (picked != null && ctx.mounted) {
                   setModalState(() {
                     selectedSlipFile = picked;
-                    selectedSlipBase64 = b64;
+                    uploadedSlipPath = null;
+                    isUploadingSlip = true;
                   });
+                  try {
+                    final storedPath = await salesProvider
+                        .uploadBankSlip(picked.path);
+                    if (ctx.mounted) {
+                      setModalState(() {
+                        uploadedSlipPath = storedPath;
+                        isUploadingSlip = false;
+                      });
+                    }
+                  } catch (uploadErr) {
+                    debugPrint('Error uploading bank slip: $uploadErr');
+                    if (ctx.mounted) {
+                      setModalState(() {
+                        isUploadingSlip = false;
+                      });
+                      AppSnackBar.showError(
+                        ctx,
+                        title: 'Slip Upload Failed',
+                        message:
+                            'Could not upload slip now. It will retry when you confirm the sale.',
+                      );
+                    }
+                  }
                 }
               } catch (e) {
                 debugPrint('Error picking slip image: $e');
+                if (ctx.mounted) {
+                  AppSnackBar.showError(
+                    ctx,
+                    title: 'Image Picker Error',
+                    message: 'Could not select slip image.',
+                  );
+                }
+              }
+            }
+
+            Future<void> pickSplitSlipImage(
+              Map<String, dynamic> sp,
+              ImageSource source,
+            ) async {
+              final salesProvider = context.read<SalesProvider>();
+              try {
+                final picker = ImagePicker();
+                final picked = await picker.pickImage(
+                  source: source,
+                  maxWidth: 1600,
+                  maxHeight: 1600,
+                  imageQuality: 85,
+                );
+                if (picked != null && ctx.mounted) {
+                  setModalState(() {
+                    sp['slip_file'] = picked;
+                    sp['slip_path'] = null;
+                    sp['is_uploading_slip'] = true;
+                  });
+                  try {
+                    final storedPath = await salesProvider
+                        .uploadBankSlip(picked.path);
+                    if (ctx.mounted) {
+                      setModalState(() {
+                        sp['slip_path'] = storedPath;
+                        sp['is_uploading_slip'] = false;
+                      });
+                    }
+                  } catch (uploadErr) {
+                    debugPrint('Error uploading split bank slip: $uploadErr');
+                    if (ctx.mounted) {
+                      setModalState(() {
+                        sp['is_uploading_slip'] = false;
+                      });
+                      AppSnackBar.showError(
+                        ctx,
+                        title: 'Slip Upload Failed',
+                        message:
+                            'Could not upload slip now. It will retry when you confirm the sale.',
+                      );
+                    }
+                  }
+                }
+              } catch (e) {
+                debugPrint('Error picking split slip image: $e');
               }
             }
 
@@ -566,6 +653,8 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                 if (pType != 'CREDIT') {
                   paidAmount += amt;
                 }
+                final splitSlipPath = sp['slip_path']?.toString();
+                final splitSlipFile = sp['slip_file'] as XFile?;
                 paymentsPayload.add({
                   'payment_type': pType,
                   'amount': amt,
@@ -573,6 +662,14 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                     'reference_number': sp['reference_number'],
                   if (pType == 'ONLINE' && sp['bank_account_id'] != null)
                     'bank_account_id': sp['bank_account_id'],
+                  if (pType == 'ONLINE' &&
+                      splitSlipPath != null &&
+                      splitSlipPath.isNotEmpty)
+                    'slip_image': splitSlipPath,
+                  if (pType == 'ONLINE' &&
+                      (splitSlipPath == null || splitSlipPath.isEmpty) &&
+                      splitSlipFile != null)
+                    'slip_file_path': splitSlipFile.path,
                 });
               }
             } else {
@@ -662,10 +759,14 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                     }
                                   });
                                   if ((type == 'ONLINE' || type == 'SPLIT') &&
-                                      bankAccountProvider
-                                          .listBankAccounts
-                                          .isEmpty) {
-                                    bankAccountProvider.getBankAccounts();
+                                      (bankAccountProvider
+                                              .listBankAccounts
+                                              .isEmpty ||
+                                          bankAccountProvider.loadedBranchId !=
+                                              repBranchId)) {
+                                    bankAccountProvider.getBankAccounts(
+                                      branchId: repBranchId,
+                                    );
                                   }
                                 },
                                 child: Container(
@@ -977,6 +1078,19 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                 if (val != null) {
                                                   setModalState(() {
                                                     sp['payment_type'] = val;
+                                                    if (val == 'ONLINE' &&
+                                                        sp['bank_account_id'] ==
+                                                            null &&
+                                                        bankAccountProvider
+                                                            .listBankAccounts
+                                                            .isNotEmpty) {
+                                                      sp['bank_account_id'] =
+                                                          selectedBankAccountId ??
+                                                          bankAccountProvider
+                                                              .listBankAccounts
+                                                              .first
+                                                              .id;
+                                                    }
                                                   });
                                                 }
                                               },
@@ -1089,15 +1203,34 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                           builder: (context, bankProvider, _) {
                                             final accounts =
                                                 bankProvider.listBankAccounts;
-                                            final currentBankId =
+                                            if (accounts.isEmpty) {
+                                              return Text(
+                                                'No bank accounts assigned to your branch.',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: AppColors.amberWarning,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              );
+                                            }
+                                            final candidateBankId =
                                                 sp['bank_account_id'] ??
                                                 selectedBankAccountId;
+                                            final currentBankId =
+                                                accounts.any(
+                                                  (b) =>
+                                                      b.id == candidateBankId,
+                                                )
+                                                ? candidateBankId as int
+                                                : accounts.first.id;
+                                            sp['bank_account_id'] ??=
+                                                currentBankId;
                                             return DropdownButtonFormField<int>(
                                               value: currentBankId,
                                               isExpanded: true,
                                               decoration: InputDecoration(
                                                 labelText:
-                                                    'Select Agent Bank Account',
+                                                    'Select Branch Bank Account',
                                                 isDense: true,
                                                 contentPadding:
                                                     const EdgeInsets.symmetric(
@@ -1160,6 +1293,95 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                         onChanged: (val) =>
                                             sp['reference_number'] = val,
                                       ),
+                                      if (currentPType == 'ONLINE') ...[
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: OutlinedButton.icon(
+                                                onPressed:
+                                                    sp['is_uploading_slip'] ==
+                                                        true
+                                                    ? null
+                                                    : () => pickSplitSlipImage(
+                                                        sp,
+                                                        ImageSource.camera,
+                                                      ),
+                                                icon: const Icon(
+                                                  Icons.camera_alt,
+                                                  size: 13,
+                                                  color: AppColors.primaryOrange,
+                                                ),
+                                                label: Text(
+                                                  sp['is_uploading_slip'] == true
+                                                      ? 'Uploading...'
+                                                      : (sp['slip_path'] != null
+                                                            ? 'Slip Saved'
+                                                            : 'Take Slip'),
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                    color:
+                                                        AppColors.primaryOrange,
+                                                  ),
+                                                ),
+                                                style: OutlinedButton.styleFrom(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 6,
+                                                      ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: OutlinedButton.icon(
+                                                onPressed:
+                                                    sp['is_uploading_slip'] ==
+                                                        true
+                                                    ? null
+                                                    : () => pickSplitSlipImage(
+                                                        sp,
+                                                        ImageSource.gallery,
+                                                      ),
+                                                icon: const Icon(
+                                                  Icons.photo_library,
+                                                  size: 13,
+                                                ),
+                                                label: const Text(
+                                                  'Upload Slip',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                  ),
+                                                ),
+                                                style: OutlinedButton.styleFrom(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 6,
+                                                      ),
+                                                ),
+                                              ),
+                                            ),
+                                            if (sp['slip_file'] != null) ...[
+                                              const SizedBox(width: 4),
+                                              IconButton(
+                                                icon: const Icon(
+                                                  Icons.close,
+                                                  size: 16,
+                                                  color: AppColors.roseDanger,
+                                                ),
+                                                padding: EdgeInsets.zero,
+                                                constraints:
+                                                    const BoxConstraints(),
+                                                onPressed: () =>
+                                                    setModalState(() {
+                                                      sp['slip_file'] = null;
+                                                      sp['slip_path'] = null;
+                                                    }),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ],
                                     ],
                                   ],
                                 ),
@@ -1196,6 +1418,9 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                             ),
                                         'reference_number': '',
                                         'bank_account_id': null,
+                                        'slip_file': null,
+                                        'slip_path': null,
+                                        'is_uploading_slip': false,
                                       });
                                     });
                                   },
@@ -1325,7 +1550,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                           const SizedBox(width: 8),
                                           const Expanded(
                                             child: Text(
-                                              'No bank accounts loaded.',
+                                              'No bank accounts assigned to your branch.',
                                               style: TextStyle(
                                                 fontSize: 11,
                                                 color: AppColors.amberWarning,
@@ -1334,8 +1559,10 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                             ),
                                           ),
                                           InkWell(
-                                            onTap: () =>
-                                                bankProvider.getBankAccounts(),
+                                            onTap: () => bankProvider
+                                                .getBankAccounts(
+                                                  branchId: repBranchId,
+                                                ),
                                             child: const Padding(
                                               padding: EdgeInsets.symmetric(
                                                 horizontal: 6,
@@ -1363,6 +1590,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                       )
                                       ? selectedBankAccountId
                                       : accounts.first.id;
+                                  selectedBankAccountId = validSelectedId;
 
                                   return DropdownButtonFormField<int>(
                                     value: validSelectedId,
@@ -1561,40 +1789,85 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                             ),
                                           ],
                                         ),
-                                        if (selectedSlipFile != null)
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: AppColors.emeraldSuccess
-                                                  .withOpacity(0.15),
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
-                                            ),
-                                            child: const Row(
+                                          if (isUploadingSlip)
+                                            const Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
-                                                Icon(
-                                                  Icons.check_circle,
-                                                  size: 10,
-                                                  color:
-                                                      AppColors.emeraldSuccess,
+                                                SizedBox(
+                                                  width: 10,
+                                                  height: 10,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 1.8,
+                                                        color: AppColors
+                                                            .primaryOrange,
+                                                      ),
                                                 ),
-                                                SizedBox(width: 3),
+                                                SizedBox(width: 4),
                                                 Text(
-                                                  'ATTACHED',
+                                                  'UPLOADING',
                                                   style: TextStyle(
                                                     fontSize: 9,
                                                     fontWeight: FontWeight.bold,
-                                                    color: AppColors
-                                                        .emeraldSuccess,
+                                                    color:
+                                                        AppColors.primaryOrange,
                                                   ),
                                                 ),
                                               ],
+                                            )
+                                          else if (selectedSlipFile != null)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    (uploadedSlipPath != null
+                                                            ? AppColors
+                                                                  .emeraldSuccess
+                                                            : AppColors
+                                                                  .amberWarning)
+                                                        .withValues(alpha: 0.15),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    uploadedSlipPath != null
+                                                        ? Icons.cloud_done
+                                                        : Icons.check_circle,
+                                                    size: 10,
+                                                    color:
+                                                        uploadedSlipPath != null
+                                                        ? AppColors
+                                                              .emeraldSuccess
+                                                        : AppColors.amberWarning,
+                                                  ),
+                                                  const SizedBox(width: 3),
+                                                  Text(
+                                                    uploadedSlipPath != null
+                                                        ? 'UPLOADED'
+                                                        : 'READY',
+                                                    style: TextStyle(
+                                                      fontSize: 9,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color:
+                                                          uploadedSlipPath !=
+                                                              null
+                                                          ? AppColors
+                                                                .emeraldSuccess
+                                                          : AppColors
+                                                                .amberWarning,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
-                                          ),
                                       ],
                                     ),
                                     const SizedBox(height: 8),
@@ -1629,11 +1902,20 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                   ),
                                                 ),
                                                 const SizedBox(height: 2),
-                                                const Text(
-                                                  'Ready to record with sale',
+                                                Text(
+                                                  isUploadingSlip
+                                                      ? 'Uploading slip to server storage...'
+                                                      : (uploadedSlipPath !=
+                                                                null
+                                                            ? 'Saved to server storage'
+                                                            : 'Ready to upload with sale'),
                                                   style: TextStyle(
                                                     fontSize: 10,
-                                                    color: Colors.grey,
+                                                    color:
+                                                        uploadedSlipPath != null
+                                                        ? AppColors
+                                                              .emeraldSuccess
+                                                        : Colors.grey,
                                                   ),
                                                 ),
                                                 const SizedBox(height: 4),
@@ -1673,7 +1955,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                         setModalState(() {
                                                           selectedSlipFile =
                                                               null;
-                                                          selectedSlipBase64 =
+                                                          uploadedSlipPath =
                                                               null;
                                                         });
                                                       },
@@ -1899,23 +2181,63 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                           width: double.infinity,
                           height: 48,
                           child: ElevatedButton(
-                            onPressed: salesProvider.isLoading
+                            onPressed:
+                                (salesProvider.isLoading ||
+                                    isUploadingSlip ||
+                                    splitPayments.any(
+                                      (sp) => sp['is_uploading_slip'] == true,
+                                    ))
                                 ? null
                                 : () async {
                                     if (paymentType == 'ONLINE' &&
                                         (selectedBankAccountId == null ||
-                                            selectedBankAccountId == 0)) {
+                                            selectedBankAccountId == 0 ||
+                                            !bankAccountProvider
+                                                .listBankAccounts
+                                                .any(
+                                                  (b) =>
+                                                      b.id ==
+                                                      selectedBankAccountId,
+                                                ))) {
                                       ScaffoldMessenger.of(
                                         context,
                                       ).showSnackBar(
                                         const SnackBar(
                                           content: Text(
-                                            'Please select an agent bank account for the bank transfer.',
+                                            'Please select a bank account assigned to your branch for the bank transfer.',
                                           ),
                                           backgroundColor: AppColors.roseDanger,
                                         ),
                                       );
                                       return;
+                                    }
+
+                                    if (paymentType == 'SPLIT') {
+                                      final hasInvalidOnlineSplit = splitPayments
+                                          .any((sp) {
+                                            if (sp['payment_type'] != 'ONLINE') {
+                                              return false;
+                                            }
+                                            final bId = sp['bank_account_id'];
+                                            return bId == null ||
+                                                !bankAccountProvider
+                                                    .listBankAccounts
+                                                    .any((b) => b.id == bId);
+                                          });
+                                      if (hasInvalidOnlineSplit) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Please select a valid branch bank account for every bank transfer payment.',
+                                            ),
+                                            backgroundColor:
+                                                AppColors.roseDanger,
+                                          ),
+                                        );
+                                        return;
+                                      }
                                     }
 
                                     if (paidAmount < 0 ||
@@ -1954,7 +2276,11 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                 ? bankRefController.text
                                                 : null,
                                             bankSlip: paymentType == 'ONLINE'
-                                                ? selectedSlipBase64
+                                                ? uploadedSlipPath
+                                                : null,
+                                            bankSlipFilePath:
+                                                paymentType == 'ONLINE'
+                                                ? selectedSlipFile?.path
                                                 : null,
                                             discount: discount,
                                             tax: tax,

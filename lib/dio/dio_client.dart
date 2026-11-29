@@ -48,6 +48,10 @@ class DioClient {
             );
           }
           options.extra['sessionVersion'] = _sessionVersion;
+          if (options.data is FormData) {
+            options.headers.remove('Content-Type');
+            options.contentType = Headers.multipartFormDataContentType;
+          }
           options.headers.remove('Authorization');
           if (_authToken != null && _authToken!.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $_authToken';
