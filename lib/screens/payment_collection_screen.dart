@@ -1,10 +1,13 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../models/shop_model.dart';
+import '../provider/auth_provider.dart';
 import '../provider/shop_provider.dart';
 import '../provider/sales_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_snack_bar.dart';
 
 class PaymentCollectionScreen extends StatefulWidget {
   const PaymentCollectionScreen({super.key});
@@ -14,6 +17,8 @@ class PaymentCollectionScreen extends StatefulWidget {
 }
 
 class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
+  int? _sendingReminderShopId;
+
   @override
   void initState() {
     super.initState();
@@ -27,6 +32,147 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
     if (val is num) return val.toDouble();
     if (val is String) return double.tryParse(val) ?? 0.0;
     return 0.0;
+  }
+
+  String _formatDateOnly(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '';
+    final trimmed = raw.trim();
+    return trimmed.length >= 10 ? trimmed.substring(0, 10) : trimmed;
+  }
+
+  Future<void> _sendWhatsAppReminder(
+    ShopModel shop, {
+    List<Map<String, dynamic>>? creditSales,
+  }) async {
+    if (_sendingReminderShopId == shop.id) return;
+
+    final salesProvider = context.read<SalesProvider>();
+    final user = context.read<AuthProvider>().user;
+
+    List<Map<String, dynamic>> sales = creditSales ?? [];
+    if (creditSales == null) {
+      setState(() => _sendingReminderShopId = shop.id);
+      try {
+        sales = await salesProvider.getShopCreditSales(shop.id);
+      } catch (_) {
+        sales = [];
+      } finally {
+        if (mounted) {
+          setState(() => _sendingReminderShopId = null);
+        }
+      }
+    }
+
+    final dueDates = sales
+        .map((s) => _formatDateOnly(s['payment_due_date']?.toString()))
+        .where((d) => d.isNotEmpty)
+        .toList()
+      ..sort();
+
+    final earliestDueDate = dueDates.isNotEmpty ? dueDates.first : null;
+
+    final invoiceLines = <String>[];
+    for (final s in sales) {
+      final dueAmt = _parseDouble(s['due_amount']);
+      if (dueAmt <= 0) continue;
+      final code = (s['sale_code'] ?? 'SALE-${s['id']}').toString();
+      final dDate = _formatDateOnly(s['payment_due_date']?.toString());
+      final dueSuffix = dDate.isNotEmpty ? ' (Due: $dDate)' : '';
+      invoiceLines.add('• $code: LKR ${dueAmt.toStringAsFixed(2)}$dueSuffix');
+    }
+
+    final greetingName = shop.ownerName.trim().isNotEmpty
+        ? shop.ownerName.trim()
+        : shop.shopName;
+    final repName = (user?.repProfile?.name ?? user?.name ?? '').trim();
+    final repPhone = (user?.repProfile?.phone ?? user?.phone ?? '').trim();
+
+    final buffer = StringBuffer()
+      ..writeln('*Payment Reminder - KKP Distribution*')
+      ..writeln()
+      ..writeln('Dear $greetingName,')
+      ..writeln(
+        'This is a friendly reminder regarding the outstanding credit balance for *${shop.shopName}*.',
+      )
+      ..writeln()
+      ..writeln(
+        '*Total Credit Balance:* LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
+      );
+
+    if (earliestDueDate != null) {
+      buffer.writeln('*Payment Due Date:* $earliestDueDate');
+    }
+
+    if (invoiceLines.isNotEmpty) {
+      buffer
+        ..writeln()
+        ..writeln('*Pending Credit Invoices:*');
+      for (final line in invoiceLines) {
+        buffer.writeln(line);
+      }
+    }
+
+    buffer
+      ..writeln()
+      ..writeln(
+        'Kindly arrange the payment on or before the due date. Please ignore this message if already settled.',
+      )
+      ..writeln()
+      ..writeln('Thank you!');
+
+    if (repName.isNotEmpty) {
+      buffer.writeln(repPhone.isNotEmpty ? '$repName ($repPhone)' : repName);
+    }
+
+    final encodedMsg = Uri.encodeComponent(buffer.toString().trim());
+
+    String? formattedPhone;
+    if (shop.phone.trim().isNotEmpty) {
+      String cleanPhone = shop.phone.replaceAll(RegExp(r'\D'), '');
+      if (cleanPhone.startsWith('0') && cleanPhone.length == 10) {
+        cleanPhone = '94${cleanPhone.substring(1)}';
+      } else if (!cleanPhone.startsWith('94') && cleanPhone.length == 9) {
+        cleanPhone = '94$cleanPhone';
+      }
+      if (cleanPhone.isNotEmpty) {
+        formattedPhone = cleanPhone;
+      }
+    }
+
+    final appUri = formattedPhone != null
+        ? Uri.parse('whatsapp://send?phone=$formattedPhone&text=$encodedMsg')
+        : Uri.parse('whatsapp://send?text=$encodedMsg');
+    final webUri = formattedPhone != null
+        ? Uri.parse('https://wa.me/$formattedPhone?text=$encodedMsg')
+        : Uri.parse('https://wa.me/?text=$encodedMsg');
+
+    try {
+      bool launched = await launchUrl(
+        appUri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        launched = await launchUrl(
+          webUri,
+          mode: LaunchMode.externalApplication,
+        );
+      }
+      if (!launched && mounted) {
+        AppSnackBar.showError(
+          context,
+          title: 'WhatsApp Unavailable',
+          message: 'Could not open WhatsApp. Please ensure it is installed.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        AppSnackBar.showError(
+          context,
+          title: 'WhatsApp Error',
+          message: 'Failed to launch WhatsApp.',
+        );
+      }
+    }
   }
 
   void _showShopCreditDetailsSheet(ShopModel shop) {
@@ -134,6 +280,7 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                           final items = (sale['sales_items'] ?? sale['items'] ?? []) as List;
                                           final String saleCode = sale['sale_code'] ?? 'SALE-${sale['id']}';
                                           final String dateStr = sale['sale_date'] ?? '';
+                                          final String? paymentDueDate = sale['payment_due_date']?.toString();
 
                                           return Card(
                                             margin: const EdgeInsets.only(bottom: 10),
@@ -173,6 +320,23 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                                       ),
                                                     ],
                                                   ),
+                                                  if (paymentDueDate != null && paymentDueDate.isNotEmpty) ...[
+                                                    const SizedBox(height: 6),
+                                                    Row(
+                                                      children: [
+                                                        const Icon(Icons.event, size: 13, color: AppColors.amberWarning),
+                                                        const SizedBox(width: 4),
+                                                        Text(
+                                                          'Payment Due Date: ${paymentDueDate.length >= 10 ? paymentDueDate.substring(0, 10) : paymentDueDate}',
+                                                          style: const TextStyle(
+                                                            fontSize: 11,
+                                                            fontWeight: FontWeight.bold,
+                                                            color: AppColors.amberWarning,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
 
                                                   if (items.isNotEmpty) ...[
                                                     const Divider(height: 12),
@@ -206,21 +370,52 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                       ),
 
                       const SizedBox(height: 10),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 46,
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _collectCashDialog(shop);
-                          },
-                          icon: const Icon(Icons.payments_outlined, color: Colors.white),
-                          label: const Text('Collect Cash / Settle Credit', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.purpleAccent,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: ElevatedButton.icon(
+                                onPressed: () => _sendWhatsAppReminder(
+                                  shop,
+                                  creditSales: snapshot.data ?? const [],
+                                ),
+                                icon: const Icon(Icons.chat, size: 18, color: Colors.white),
+                                label: const Text(
+                                  'WhatsApp Reminder',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF25D366),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: ElevatedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _collectCashDialog(shop);
+                                },
+                                icon: const Icon(Icons.payments_outlined, size: 18, color: Colors.white),
+                                label: const Text(
+                                  'Collect Cash',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.purpleAccent,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -421,62 +616,95 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                               onTap: () => _showShopCreditDetailsSheet(shop),
                               child: Padding(
                                 padding: const EdgeInsets.all(16.0),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Text(
-                                                shop.shopName,
-                                                style: TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: isDark ? AppColors.darkTextMain : AppColors.lightTextMain,
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              const Icon(Icons.info_outline, size: 14, color: AppColors.purpleAccent),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'Code: ${shop.shopCode} | ${shop.address.isNotEmpty ? shop.address : "No Address"}',
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            shop.shopName,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              fontSize: 11,
-                                              color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          Text(
-                                            'Due Outstanding: LKR ${due.toStringAsFixed(2)}',
-                                            style: const TextStyle(
-                                              fontSize: 13,
+                                              fontSize: 15,
                                               fontWeight: FontWeight.bold,
-                                              color: AppColors.roseDanger,
+                                              color: isDark ? AppColors.darkTextMain : AppColors.lightTextMain,
                                             ),
                                           ),
-                                        ],
+                                        ),
+                                        const SizedBox(width: 6),
+                                        const Icon(Icons.info_outline, size: 14, color: AppColors.purpleAccent),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Code: ${shop.shopCode} | ${shop.address.isNotEmpty ? shop.address : "No Address"}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
                                       ),
                                     ),
-                                    const SizedBox(width: 8),
-                                    ElevatedButton(
-                                      onPressed: () => _collectCashDialog(shop),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppColors.purpleAccent,
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Due Outstanding: LKR ${due.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.roseDanger,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: _sendingReminderShopId == shop.id
+                                                ? null
+                                                : () => _sendWhatsAppReminder(shop),
+                                            icon: _sendingReminderShopId == shop.id
+                                                ? const SizedBox(
+                                                    width: 14,
+                                                    height: 14,
+                                                    child: CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                                  )
+                                                : const Icon(Icons.chat, size: 15, color: Colors.white),
+                                            label: Text(
+                                              _sendingReminderShopId == shop.id ? 'Preparing...' : 'Remind',
+                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: const Color(0xFF25D366),
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      child: const Text(
-                                        'Collect Cash',
-                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                      ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: ElevatedButton.icon(
+                                            onPressed: () => _collectCashDialog(shop),
+                                            icon: const Icon(Icons.payments_outlined, size: 15, color: Colors.white),
+                                            label: const Text(
+                                              'Collect Cash',
+                                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                            ),
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppColors.purpleAccent,
+                                              foregroundColor: Colors.white,
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius: BorderRadius.circular(12),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),

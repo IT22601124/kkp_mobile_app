@@ -170,6 +170,10 @@ class _RouteOutletsScreenState extends State<RouteOutletsScreen> {
       final rawPaymentType = (latestSale['payment_type'] ?? 'Unknown').toString();
       final paymentType = rawPaymentType == 'ONLINE' ? 'BANK TRANSFER' : rawPaymentType;
       final refNo = latestSale['reference_number']?.toString();
+      final rawDueDate = latestSale['payment_due_date']?.toString();
+      final paymentDueDate = (rawDueDate != null && rawDueDate.isNotEmpty)
+          ? (rawDueDate.length >= 10 ? rawDueDate.substring(0, 10) : rawDueDate)
+          : null;
       final notes = latestSale['notes']?.toString();
 
       String? bankInfo;
@@ -201,6 +205,7 @@ class _RouteOutletsScreenState extends State<RouteOutletsScreen> {
         paymentType: paymentType,
         bankInfo: bankInfo,
         refNo: (refNo != null && refNo.isNotEmpty) ? refNo : null,
+        paymentDueDate: paymentDueDate,
         notes: (notes != null && notes.isNotEmpty) ? notes : null,
         dateTime: saleDateTime,
         repName: user?.repProfile?.name ?? user?.name,
@@ -273,6 +278,10 @@ class _RouteOutletsScreenState extends State<RouteOutletsScreen> {
                               if (refNo != null && refNo.isNotEmpty) ...[
                                 const SizedBox(height: 12),
                                 _buildReceiptRow('Ref No', refNo),
+                              ],
+                              if (paymentDueDate != null && paymentDueDate.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                _buildReceiptRow('Payment Due Date', paymentDueDate, isHighlight: true),
                               ],
                               const SizedBox(height: 12),
                               _buildReceiptRow('Date & Time', '${saleDateTime.day}/${saleDateTime.month}/${saleDateTime.year}'),

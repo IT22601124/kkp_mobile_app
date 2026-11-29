@@ -79,6 +79,7 @@ class SalesProvider extends ChangeNotifier {
     String? referenceNumber,
     String? bankSlip,
     String? bankSlipFilePath,
+    String? paymentDueDate,
     String status = 'COMPLETED',
     double discount = 0.0,
     double tax = 0.0,
@@ -126,6 +127,8 @@ class SalesProvider extends ChangeNotifier {
           'reference_number': referenceNumber,
         if (resolvedBankSlip != null && resolvedBankSlip.isNotEmpty)
           'bank_slip': resolvedBankSlip,
+        if (paymentDueDate != null && paymentDueDate.isNotEmpty)
+          'payment_due_date': paymentDueDate,
         'status': status,
         'discount': discount,
         'tax': tax,

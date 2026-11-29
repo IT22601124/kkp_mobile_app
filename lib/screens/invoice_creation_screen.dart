@@ -494,6 +494,10 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
     XFile? selectedSlipFile;
     String? uploadedSlipPath;
     bool isUploadingSlip = false;
+    DateTime? selectedPaymentDueDate;
+
+    String formatIsoDate(DateTime date) =>
+        '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
     List<Map<String, dynamic>> splitPayments = [
       {
@@ -2150,6 +2154,203 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                       const SizedBox(height: 10),
                     ],
 
+                    if (paymentType == 'CREDIT' || dueAmount > 0.009) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.darkInput
+                              : AppColors.lightInput,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: selectedPaymentDueDate != null
+                                ? AppColors.amberWarning.withValues(alpha: 0.7)
+                                : AppColors.roseDanger.withValues(alpha: 0.7),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.calendar_month_outlined,
+                                  color: AppColors.amberWarning,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Payment Due Date',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.amberWarning,
+                                  ),
+                                ),
+                                const Spacer(),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.roseDanger.withValues(
+                                      alpha: 0.15,
+                                    ),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Text(
+                                    'Required',
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.roseDanger,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: () async {
+                                final now = DateTime.now();
+                                final today = DateTime(
+                                  now.year,
+                                  now.month,
+                                  now.day,
+                                );
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate:
+                                      selectedPaymentDueDate ??
+                                      today.add(const Duration(days: 7)),
+                                  firstDate: today,
+                                  lastDate: today.add(const Duration(days: 365)),
+                                  helpText: 'Select Credit Payment Due Date',
+                                );
+                                if (picked != null && ctx.mounted) {
+                                  setModalState(() {
+                                    selectedPaymentDueDate = picked;
+                                  });
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? AppColors.darkCard
+                                      : AppColors.lightCard,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: isDark
+                                        ? AppColors.darkBorder
+                                        : AppColors.lightBorder,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      selectedPaymentDueDate != null
+                                          ? formatIsoDate(
+                                              selectedPaymentDueDate!,
+                                            )
+                                          : 'Tap to select payment due date',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight:
+                                            selectedPaymentDueDate != null
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
+                                        color: selectedPaymentDueDate != null
+                                            ? (isDark
+                                                  ? AppColors.darkTextMain
+                                                  : AppColors.lightTextMain)
+                                            : (isDark
+                                                  ? AppColors.darkTextSub
+                                                  : AppColors.lightTextSub),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.event,
+                                      size: 18,
+                                      color: AppColors.amberWarning,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [7, 14, 30].map((days) {
+                                final now = DateTime.now();
+                                final targetDate = DateTime(
+                                  now.year,
+                                  now.month,
+                                  now.day,
+                                ).add(Duration(days: days));
+                                final isPicked =
+                                    selectedPaymentDueDate != null &&
+                                    formatIsoDate(selectedPaymentDueDate!) ==
+                                        formatIsoDate(targetDate);
+                                return Expanded(
+                                  child: Padding(
+                                    padding: EdgeInsets.only(
+                                      right: days == 30 ? 0 : 6,
+                                    ),
+                                    child: OutlinedButton(
+                                      onPressed: () {
+                                        setModalState(() {
+                                          selectedPaymentDueDate = targetDate;
+                                        });
+                                      },
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 6,
+                                        ),
+                                        side: BorderSide(
+                                          color: isPicked
+                                              ? AppColors.amberWarning
+                                              : (isDark
+                                                    ? AppColors.darkBorder
+                                                    : AppColors.lightBorder),
+                                        ),
+                                        backgroundColor: isPicked
+                                            ? AppColors.amberWarning.withValues(
+                                                alpha: 0.15,
+                                              )
+                                            : null,
+                                      ),
+                                      child: Text(
+                                        '+$days Days',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: isPicked
+                                              ? AppColors.amberWarning
+                                              : (isDark
+                                                    ? AppColors.darkTextMain
+                                                    : AppColors.lightTextMain),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     const Text(
                       'Sale Notes (Optional):',
                       style: TextStyle(
@@ -2240,6 +2441,29 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                       }
                                     }
 
+                                    if ((paymentType == 'CREDIT' ||
+                                            dueAmount > 0.009) &&
+                                        selectedPaymentDueDate == null) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Please select a payment due date for this credit sale.',
+                                          ),
+                                          backgroundColor: AppColors.roseDanger,
+                                        ),
+                                      );
+                                      return;
+                                    }
+
+                                    final String? formattedDueDate =
+                                        (paymentType == 'CREDIT' ||
+                                                dueAmount > 0.009) &&
+                                            selectedPaymentDueDate != null
+                                        ? formatIsoDate(selectedPaymentDueDate!)
+                                        : null;
+
                                     if (paidAmount < 0 ||
                                         paidAmount > totalAmount) {
                                       ScaffoldMessenger.of(
@@ -2282,6 +2506,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                 paymentType == 'ONLINE'
                                                 ? selectedSlipFile?.path
                                                 : null,
+                                            paymentDueDate: formattedDueDate,
                                             discount: discount,
                                             tax: tax,
                                             paidAmount: paidAmount,
@@ -2347,6 +2572,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                     bankRefController.text.trim().isNotEmpty
                                                 ? bankRefController.text.trim()
                                                 : null,
+                                            paymentDueDate: formattedDueDate,
                                             notes: notesController.text.trim().isNotEmpty
                                                 ? notesController.text.trim()
                                                 : null,
@@ -2523,6 +2749,15 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                             if (refNo != null && refNo.isNotEmpty) ...[
                               const SizedBox(height: 12),
                               _buildReceiptRow('Ref No', refNo),
+                            ],
+                            if (receiptData.paymentDueDate != null &&
+                                receiptData.paymentDueDate!.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _buildReceiptRow(
+                                'Payment Due Date',
+                                receiptData.paymentDueDate!,
+                                isHighlight: true,
+                              ),
                             ],
                             const SizedBox(height: 12),
                             _buildReceiptRow(

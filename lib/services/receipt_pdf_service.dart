@@ -39,6 +39,7 @@ class ReceiptData {
   final String paymentType;
   final String? bankInfo;
   final String? refNo;
+  final String? paymentDueDate;
   final String? notes;
   final DateTime dateTime;
   final String? repName;
@@ -60,6 +61,7 @@ class ReceiptData {
     required this.paymentType,
     this.bankInfo,
     this.refNo,
+    this.paymentDueDate,
     this.notes,
     required this.dateTime,
     this.repName,
@@ -427,6 +429,8 @@ class ReceiptPdfService {
                         _metaRow('Bank', data.bankInfo!),
                       if (data.refNo != null && data.refNo!.trim().isNotEmpty)
                         _metaRow('Reference No', data.refNo!),
+                      if (data.paymentDueDate != null && data.paymentDueDate!.trim().isNotEmpty)
+                        _metaRow('Payment Due', data.paymentDueDate!, isBold: true),
                     ],
                   ),
                 ),
