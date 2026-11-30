@@ -88,7 +88,7 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
     final repPhone = (user?.repProfile?.phone ?? user?.phone ?? '').trim();
 
     final buffer = StringBuffer()
-      ..writeln('*Payment Reminder - KKP Distribution*')
+      ..writeln('*Payment Reminder - SB Distribution*')
       ..writeln()
       ..writeln('Dear $greetingName,')
       ..writeln(

@@ -110,30 +110,32 @@ class _LoginScreenState extends State<LoginScreen> {
               // Logo Header
               Center(
                 child: Container(
-                  width: 100,
-                  height: 100,
-                  padding:  EdgeInsets.all(16),
+                  width: 108,
+                  height: 108,
+                  clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
-                    color: isDark ? AppColors.darkCard : AppColors.lightCard,
+                    color: Colors.black,
                     shape: BoxShape.circle,
                     border: Border.all(color: AppColors.primaryOrange, width: 2),
                     boxShadow: [
                       BoxShadow(
-                        color: AppColors.primaryOrange.withOpacity(0.2),
+                        color: AppColors.primaryOrange.withValues(alpha: 0.25),
                         blurRadius: 16,
-                        offset:  Offset(0, 8),
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
-                  child: Image.asset(
-                    ImageResource.logo,
-                    fit: BoxFit.contain,
+                  child: ClipOval(
+                    child: Image.asset(
+                      ImageResource.logo,
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
               ),
               const SizedBox(height: 20),
               Text(
-                'SUNDARAM DIRECT',
+                'SB DISTRIBUTION',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 24,

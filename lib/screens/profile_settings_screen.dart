@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
 import 'package:kkp_rep_mobile_app/models/dsr_rep_profile.dart';
 import 'package:kkp_rep_mobile_app/provider/sales_provider.dart';
+import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_snack_bar.dart';
 
@@ -38,8 +40,123 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   double _totalRevenue = 0.0;
   int _completedBills = 0;
   double _totalCommission = 0.0;
-  double _targetAmount = 50000.0;
+  double _targetAmount = 0.0;
+  Map<String, dynamic>? _targetGoals;
   List<Map<String, dynamic>> _fetchedTransactions = [];
+
+  double _parseDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString()) ?? 0.0;
+  }
+
+  int _parseInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString()) ?? 0;
+  }
+
+  Future<Map<String, dynamic>?> _fetchTargetGoals({String? targetMonth}) async {
+    final now = DateTime.now();
+    final monthStr =
+        targetMonth ??
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+
+    try {
+      final response = await DioClient().get(
+        ApiRoutes.mobileTargetUrl,
+        queryParameters: {'target_month': monthStr},
+      );
+      final body = response.data;
+      if (body is Map) {
+        Map<String, dynamic>? goalsMap;
+        if (body['goals'] is Map) {
+          goalsMap = Map<String, dynamic>.from(body['goals'] as Map);
+        } else if (body['data'] is Map) {
+          final data = Map<String, dynamic>.from(body['data'] as Map);
+          final targetAmt = _parseDouble(
+            data['target_amount'] ?? data['targetAmount'],
+          );
+          final achievedAmt = _parseDouble(
+            data['achieved_amount'] ?? data['achievedAmount'],
+          );
+          final commRate = _parseDouble(
+            data['commission_rate_percent'] ?? data['commissionRatePercent'],
+          );
+          final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+          goalsMap = {
+            'target_month': data['target_month'] ?? monthStr,
+            'has_target': true,
+            'status': data['status'] ?? 'ACTIVE',
+            'days_in_month': daysInMonth,
+            'monthly_target_amount': targetAmt,
+            'monthly_achieved_amount': achievedAmt,
+            'daily_target_amount':
+                daysInMonth > 0 ? targetAmt / daysInMonth : 0.0,
+            'weekly_target_amount':
+                daysInMonth > 0 ? (targetAmt / daysInMonth) * 7 : 0.0,
+            'today_achieved_amount': 0.0,
+            'monthly_target_units': _parseDouble(
+              data['target_units'] ?? data['targetUnits'],
+            ),
+            'monthly_achieved_units': _parseDouble(
+              data['achieved_units'] ?? data['achievedUnits'],
+            ),
+            'commission_rate_percent': commRate,
+            'estimated_commission': achievedAmt * (commRate / 100.0),
+            'route_shops_count': 0,
+            'visited_shops_today': 0,
+            'category_breakdown': const [],
+          };
+        }
+
+        if (mounted) {
+          setState(() {
+            _targetGoals = goalsMap;
+          });
+        }
+        return goalsMap;
+      }
+    } catch (e) {
+      debugPrint('Error fetching target goals: $e');
+    }
+    return _targetGoals;
+  }
+
+  double _computeFilterTargetAmount(
+    Map<String, dynamic>? goals,
+    DateTime startDate,
+    DateTime endDate,
+  ) {
+    final monthlyTarget = _parseDouble(goals?['monthly_target_amount']);
+    if (monthlyTarget <= 0) return 0.0;
+    final daysInMonth = _parseInt(goals?['days_in_month']);
+    final effectiveDays = daysInMonth > 0
+        ? daysInMonth
+        : DateTime(startDate.year, startDate.month + 1, 0).day;
+    final dailyTarget = _parseDouble(goals?['daily_target_amount']) > 0
+        ? _parseDouble(goals?['daily_target_amount'])
+        : (monthlyTarget / effectiveDays);
+
+    switch (_selectedFilter) {
+      case 'Today':
+        return dailyTarget;
+      case 'Weekly':
+        return _parseDouble(goals?['weekly_target_amount']) > 0
+            ? _parseDouble(goals?['weekly_target_amount'])
+            : dailyTarget * 7;
+      case 'Monthly':
+        return monthlyTarget;
+      case 'Yearly':
+        return monthlyTarget * 12;
+      case 'Date Range':
+        final rangeDays = endDate.difference(startDate).inDays.abs() + 1;
+        return dailyTarget * rangeDays;
+      default:
+        return dailyTarget;
+    }
+  }
 
   @override
   void initState() {
@@ -79,22 +196,18 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       switch (_selectedFilter) {
         case 'Today':
           startDate = DateTime(now.year, now.month, now.day);
-          _targetAmount = 50000.0;
           break;
         case 'Weekly':
           startDate = now.subtract(Duration(days: now.weekday - 1));
           startDate = DateTime(startDate.year, startDate.month, startDate.day);
-          _targetAmount = 300000.0;
           break;
         case 'Monthly':
           startDate = DateTime(now.year, now.month, 1);
           endDate = DateTime(now.year, now.month + 1, 0);
-          _targetAmount = 1200000.0;
           break;
         case 'Yearly':
           startDate = DateTime(now.year, 1, 1);
           endDate = DateTime(now.year, 12, 31);
-          _targetAmount = 13000000.0;
           break;
         case 'Date Range':
           if (_selectedDateRange != null) {
@@ -103,20 +216,23 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           } else {
             startDate = DateTime(now.year, now.month, now.day);
           }
-          _targetAmount = 200000.0;
           break;
         default:
           startDate = DateTime(now.year, now.month, now.day);
-          _targetAmount = 50000.0;
       }
 
       final startStr = startDate.toIso8601String().split('T').first;
       final endStr = endDate.toIso8601String().split('T').first;
+      final targetMonth =
+          '${startDate.year.toString().padLeft(4, '0')}-${startDate.month.toString().padLeft(2, '0')}';
 
-      final sales = await salesProvider.getSales(
-        startDate: startStr,
-        endDate: endStr,
-      );
+      final results = await Future.wait([
+        salesProvider.getSales(startDate: startStr, endDate: endStr),
+        _fetchTargetGoals(targetMonth: targetMonth),
+      ]);
+
+      final sales = results[0] as List<Map<String, dynamic>>;
+      final goals = results[1] as Map<String, dynamic>?;
 
       double revenue = 0.0;
       int bills = 0;
@@ -190,10 +306,17 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       }
 
       if (mounted) {
+        final computedTarget = _computeFilterTargetAmount(
+          goals,
+          startDate,
+          endDate,
+        );
+        final rate = _parseDouble(goals?['commission_rate_percent']);
         setState(() {
           _totalRevenue = revenue;
           _completedBills = bills;
-          _totalCommission = revenue * 0.05; // Dummy logic 5%
+          _targetAmount = computedTarget;
+          _totalCommission = revenue * (rate / 100.0);
           _fetchedTransactions = updatedTransactions.take(15).toList();
         });
       }
@@ -280,13 +403,22 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       'revenue': 'LKR ${_totalRevenue.toStringAsFixed(2)}',
       'bills': billsLabel,
       'commission': 'LKR ${_totalCommission.toStringAsFixed(2)}',
-      'target':
-          'LKR ${_targetAmount.toStringAsFixed(2)} (${percentage.toStringAsFixed(0)}% Met)',
+      'target': _targetAmount > 0
+          ? 'LKR ${_targetAmount.toStringAsFixed(2)} (${percentage.toStringAsFixed(0)}% Met)'
+          : 'Not Assigned',
     };
   }
 
   void _showTargetModal() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final now = DateTime.now();
+    final currentMonth =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}';
+
+    Future<Map<String, dynamic>?> goalsFuture = _fetchTargetGoals(
+      targetMonth: currentMonth,
+    );
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -294,63 +426,316 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Sales Targets & Goals',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryOrange,
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.pop(ctx),
-                ),
-              ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.85,
             ),
-            const SizedBox(height: 12),
-            _buildTargetProgressItem(
-              'Today Sales Revenue Target',
-              45000,
-              50000,
-              AppColors.primaryOrange,
-              isDark,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: FutureBuilder<Map<String, dynamic>?>(
+                future: goalsFuture,
+                builder: (context, snapshot) {
+                  final goals = snapshot.data ?? _targetGoals;
+                  final isLoading =
+                      snapshot.connectionState == ConnectionState.waiting &&
+                      goals == null;
+
+                  final hasTarget = goals?['has_target'] == true;
+                  final targetMonth =
+                      goals?['target_month']?.toString() ?? currentMonth;
+                  final status = goals?['status']?.toString() ?? 'UNASSIGNED';
+
+                  final monthlyTarget = _parseDouble(
+                    goals?['monthly_target_amount'],
+                  );
+                  final monthlyAchieved = _parseDouble(
+                    goals?['monthly_achieved_amount'],
+                  );
+                  final dailyTarget = _parseDouble(
+                    goals?['daily_target_amount'],
+                  );
+                  final todayAchieved = _parseDouble(
+                    goals?['today_achieved_amount'],
+                  );
+                  final todayBills = _parseInt(goals?['today_bills_count']);
+                  final monthlyBills = _parseInt(goals?['monthly_bills_count']);
+                  final targetUnits = _parseDouble(
+                    goals?['monthly_target_units'],
+                  );
+                  final achievedUnits = _parseDouble(
+                    goals?['monthly_achieved_units'],
+                  );
+                  final routeShops = _parseInt(goals?['route_shops_count']);
+                  final visitedShopsToday = _parseInt(
+                    goals?['visited_shops_today'],
+                  );
+                  final commissionRate = _parseDouble(
+                    goals?['commission_rate_percent'],
+                  );
+                  final estimatedCommission = _parseDouble(
+                    goals?['estimated_commission'],
+                  );
+                  final rawCategories = goals?['category_breakdown'];
+                  final categories = rawCategories is List
+                      ? rawCategories
+                            .whereType<Map>()
+                            .map((e) => Map<String, dynamic>.from(e))
+                            .toList()
+                      : <Map<String, dynamic>>[];
+
+                  final remainingMonthly = (monthlyTarget - monthlyAchieved)
+                      .clamp(0.0, double.infinity);
+
+                  return SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Sales Targets & Goals',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.primaryOrange,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Period: $targetMonth • Status: $status',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: isDark
+                                          ? AppColors.darkTextSub
+                                          : AppColors.lightTextSub,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.refresh,
+                                size: 20,
+                                color: AppColors.cyanAccent,
+                              ),
+                              tooltip: 'Refresh targets',
+                              onPressed: () {
+                                setModalState(() {
+                                  goalsFuture = _fetchTargetGoals(
+                                    targetMonth: currentMonth,
+                                  );
+                                });
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        if (isLoading)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 40),
+                            child: Center(
+                              child: CircularProgressIndicator(
+                                color: AppColors.primaryOrange,
+                              ),
+                            ),
+                          )
+                        else ...[
+                          if (!hasTarget) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              margin: const EdgeInsets.only(bottom: 12),
+                              decoration: BoxDecoration(
+                                color: AppColors.amberWarning.withValues(
+                                  alpha: 0.12,
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: AppColors.amberWarning.withValues(
+                                    alpha: 0.45,
+                                  ),
+                                ),
+                              ),
+                              child: const Row(
+                                children: [
+                                  Icon(
+                                    Icons.info_outline,
+                                    size: 18,
+                                    color: AppColors.amberWarning,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'No monthly sales target has been assigned for this month yet. Live sales progress is shown below.',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.amberWarning,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          _buildTargetProgressItem(
+                            'Monthly Revenue Target ($monthlyBills bills)',
+                            monthlyAchieved,
+                            monthlyTarget,
+                            AppColors.primaryOrange,
+                            isDark,
+                            isCurrency: true,
+                            footerNote: monthlyTarget > 0
+                                ? 'Remaining: LKR ${remainingMonthly.toStringAsFixed(2)}'
+                                : null,
+                          ),
+                          const SizedBox(height: 12),
+
+                          _buildTargetProgressItem(
+                            'Today Sales Pace ($todayBills bills today)',
+                            todayAchieved,
+                            dailyTarget,
+                            AppColors.cyanAccent,
+                            isDark,
+                            isCurrency: true,
+                          ),
+                          const SizedBox(height: 12),
+
+                          if (targetUnits > 0 || achievedUnits > 0) ...[
+                            _buildTargetProgressItem(
+                              'Monthly Units Target',
+                              achievedUnits,
+                              targetUnits,
+                              AppColors.emeraldSuccess,
+                              isDark,
+                              unitSuffix: ' units',
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
+                          if (routeShops > 0) ...[
+                            _buildTargetProgressItem(
+                              'Today Route Shop Coverage',
+                              visitedShopsToday.toDouble(),
+                              routeShops.toDouble(),
+                              AppColors.purpleAccent,
+                              isDark,
+                              unitSuffix: ' shops',
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+
+                          // Commission Summary Card
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.darkInput
+                                  : AppColors.lightInput,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: AppColors.amberWarning.withValues(
+                                  alpha: 0.35,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Estimated Monthly Commission',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Rate: ${commissionRate.toStringAsFixed(1)}%',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: isDark
+                                            ? AppColors.darkTextSub
+                                            : AppColors.lightTextSub,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  'LKR ${estimatedCommission.toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.amberWarning,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          if (categories.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Category Performance (This Month)',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primaryOrange,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            ...categories.map((cat) {
+                              final catName =
+                                  cat['category_name']?.toString() ??
+                                  'Uncategorized';
+                              final units = _parseInt(cat['units_sold']);
+                              final rev = _parseDouble(cat['revenue']);
+                              final shareTarget = monthlyAchieved > 0
+                                  ? monthlyAchieved
+                                  : rev;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: _buildTargetProgressItem(
+                                  '$catName ($units units sold)',
+                                  rev,
+                                  shareTarget,
+                                  AppColors.cyanAccent,
+                                  isDark,
+                                  isCurrency: true,
+                                  targetLabel: 'Share of Monthly Sales',
+                                ),
+                              );
+                            }),
+                          ],
+                          const SizedBox(height: 12),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-            const SizedBox(height: 12),
-            _buildTargetProgressItem(
-              'Scratch Cards Sales Target',
-              480,
-              500,
-              AppColors.cyanAccent,
-              isDark,
-            ),
-            const SizedBox(height: 12),
-            _buildTargetProgressItem(
-              '4G SIM Cards Activation Target',
-              28,
-              30,
-              AppColors.emeraldSuccess,
-              isDark,
-            ),
-            const SizedBox(height: 12),
-            _buildTargetProgressItem(
-              'Easy Reload Revenue Target',
-              115000,
-              120000,
-              AppColors.purpleAccent,
-              isDark,
-            ),
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
     );
@@ -361,10 +746,20 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     double current,
     double target,
     Color color,
-    bool isDark,
-  ) {
-    final ratio = (current / target).clamp(0.0, 1.0);
-    final percentage = (ratio * 100).toInt();
+    bool isDark, {
+    bool isCurrency = false,
+    String unitSuffix = '',
+    String? footerNote,
+    String? targetLabel,
+  }) {
+    final hasTarget = target > 0;
+    final ratio = hasTarget ? (current / target).clamp(0.0, 1.0) : 0.0;
+    final percentage = hasTarget ? ((current / target) * 100).round() : 0;
+
+    String formatVal(double val) {
+      if (isCurrency) return 'LKR ${val.toStringAsFixed(2)}';
+      return '${val.toStringAsFixed(0)}$unitSuffix';
+    }
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -379,15 +774,18 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
-                '$percentage%',
+                hasTarget ? '$percentage%' : 'No target',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
                   color: color,
@@ -410,26 +808,46 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Achieved: ${current.toStringAsFixed(0)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDark
-                      ? AppColors.darkTextSub
-                      : AppColors.lightTextSub,
+              Flexible(
+                child: Text(
+                  'Achieved: ${formatVal(current)}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isDark
+                        ? AppColors.darkTextSub
+                        : AppColors.lightTextSub,
+                  ),
                 ),
               ),
-              Text(
-                'Target: ${target.toStringAsFixed(0)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDark
-                      ? AppColors.darkTextSub
-                      : AppColors.lightTextSub,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  targetLabel ??
+                      (hasTarget
+                          ? 'Target: ${formatVal(target)}'
+                          : 'Target: Not set'),
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: isDark
+                        ? AppColors.darkTextSub
+                        : AppColors.lightTextSub,
+                  ),
                 ),
               ),
             ],
           ),
+          if (footerNote != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              footerNote,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: color,
+              ),
+            ),
+          ],
         ],
       ),
     );

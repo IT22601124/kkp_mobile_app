@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../resources/image_resource.dart';
 import '../theme/app_theme.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -74,17 +75,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   Row(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(8),
+                        width: 36,
+                        height: 36,
+                        clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          color: AppColors.primaryOrange.withAlpha(
-                            (0.15 * 255).toInt(),
-                          ),
+                          color: Colors.black,
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Icon(
-                          Icons.local_shipping_rounded,
-                          color: AppColors.primaryOrange,
-                          size: 20,
+                        child: Image.asset(
+                          ImageResource.logo,
+                          fit: BoxFit.cover,
                         ),
                       ),
                       const SizedBox(width: 8),

@@ -131,7 +131,7 @@ class _DsrRepMobileAppState extends State<DsrRepMobileApp> {
         ChangeNotifierProvider(create: (_) => BankAccountProvider()),
       ],
       child: MaterialApp(
-        title: 'Sundaram DSR Mobile',
+        title: 'SB Distribution',
         debugShowCheckedModeBanner: false,
         themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
         theme: AppTheme.lightTheme,

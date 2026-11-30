@@ -249,7 +249,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
             !shopProvider.hasLoadedTodayVisitedShops);
 
     // KPI Math
-    final double ratio = (monthlyRevenue / _monthlyTarget).clamp(0.0, 1.0);
+    final double ratio = _monthlyTarget > 0
+        ? (monthlyRevenue / _monthlyTarget).clamp(0.0, 1.0)
+        : 0.0;
     final String percentage = (ratio * 100).toStringAsFixed(0);
     final int lastDay = DateTime(now.year, now.month + 1, 0).day;
 

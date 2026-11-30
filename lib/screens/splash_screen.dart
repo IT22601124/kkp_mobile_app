@@ -98,25 +98,29 @@ class _SplashScreenState extends State<SplashScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Container(
-                        width: 110,
-                        height: 110,
-                        padding: EdgeInsets.all(14),
+                        width: 96,
+                        height: 96,
+                        clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          //   color: AppColors.darkCard.withAlpha((0.9 * 255).toInt()),
-                          shape: BoxShape.circle,
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: AppColors.primaryOrange.withValues(alpha: 0.6),
+                            width: 1.5,
+                          ),
                         ),
                         child: Image.asset(
                           ImageResource.logo,
-                          fit: BoxFit.contain,
+                          fit: BoxFit.cover,
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(width: 14),
 
                       // App Title & Subtitle
                       Column(
                         children: [
                           Text(
-                            'Sundaram DSR',
+                            'SB Distribution',
                             style: TextStyle(
                               fontSize: 24,
                               fontWeight: FontWeight.bold,
