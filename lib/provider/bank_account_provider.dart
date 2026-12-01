@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
 import 'package:kkp_rep_mobile_app/models/bank_account_model.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
+import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 
 class BankAccountProvider extends ChangeNotifier {
   bool isLoading = false;
@@ -68,6 +69,11 @@ class BankAccountProvider extends ChangeNotifier {
             ? parsed.where((acc) => acc.branchId == branchId).toList()
             : parsed;
         loadedBranchId = branchId;
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache(
+          'bank_accounts_${branchId ?? 'all'}',
+          listBankAccounts.map((a) => a.toJson()).toList(),
+        );
 
         if (listBankAccounts.isNotEmpty) {
           // Retain selection if still in branch list, otherwise pick default/first
@@ -94,6 +100,29 @@ class BankAccountProvider extends ChangeNotifier {
         }
       }
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache(
+          'bank_accounts_${branchId ?? 'all'}',
+        );
+        if (cached is List) {
+          final parsed = cached
+              .whereType<Map>()
+              .map((j) => BankAccountModel.fromJson(Map<String, dynamic>.from(j)))
+              .toList();
+          listBankAccounts = branchId != null
+              ? parsed.where((acc) => acc.branchId == branchId).toList()
+              : parsed;
+          loadedBranchId = branchId;
+          if (listBankAccounts.isNotEmpty) {
+            selectedBankAccount = listBankAccounts.firstWhere(
+              (b) => b.isDefault,
+              orElse: () => listBankAccounts.first,
+            );
+          }
+          return listBankAccounts;
+        }
+      }
       debugPrint('Failed to load bank accounts from API: $e');
       listBankAccounts = [];
       selectedBankAccount = null;

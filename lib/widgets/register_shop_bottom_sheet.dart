@@ -164,7 +164,8 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
           ),
         );
       } else {
-        await context.read<ShopProvider>().createShop(
+        final shopProvider = context.read<ShopProvider>();
+        await shopProvider.createShop(
           shopName: shopName,
           ownerName: ownerName,
           phone: phone,
@@ -178,21 +179,32 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
         if (navigator.canPop()) {
           navigator.pop();
         }
-        scaffoldMessenger.showSnackBar(
-          SnackBar(
-            content: Text('Retail outlet "$shopName" registered successfully!'),
-            backgroundColor: AppColors.emeraldSuccess,
-          ),
-        );
+        if (shopProvider.lastOperationQueuedOffline) {
+          scaffoldMessenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                'No signal — "$shopName" saved offline and will sync automatically when online.',
+              ),
+              backgroundColor: AppColors.amberWarning,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        } else {
+          scaffoldMessenger.showSnackBar(
+            SnackBar(
+              content: Text('Retail outlet "$shopName" registered successfully!'),
+              backgroundColor: AppColors.emeraldSuccess,
+            ),
+          );
+        }
       }
     } catch (e) {
-      if (navigator.canPop()) {
-        navigator.pop();
-      }
       scaffoldMessenger.showSnackBar(
         SnackBar(
-          content: Text('${widget.shopToEdit != null ? "Updated" : "Registered"} ($shopName): ${e.toString().replaceAll('Exception: ', '')}'),
-          backgroundColor: AppColors.emeraldSuccess,
+          content: Text(
+            'Failed to ${widget.shopToEdit != null ? "update" : "register"} "$shopName": ${e.toString().replaceAll('Exception: ', '')}',
+          ),
+          backgroundColor: AppColors.roseDanger,
         ),
       );
     } finally {

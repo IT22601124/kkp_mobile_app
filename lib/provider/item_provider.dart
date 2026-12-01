@@ -5,6 +5,7 @@ import 'package:kkp_rep_mobile_app/models/item_model.dart';
 import 'package:kkp_rep_mobile_app/models/rep_stock_model.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
 import 'package:kkp_rep_mobile_app/services/notification_service.dart';
+import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 
 class ItemProvider extends ChangeNotifier {
   bool isLoading = false;
@@ -18,7 +19,9 @@ class ItemProvider extends ChangeNotifier {
 
   ItemProvider() {
     NotificationService().onStockUpdateReceived = () {
-      debugPrint('Stock push notification received. Refreshing stock and requisitions...');
+      debugPrint(
+        'Stock push notification received. Refreshing stock and requisitions...',
+      );
       if (_repStocksRepId != null && _repStocksRepId! > 0) {
         getRepStocks(_repStocksRepId!);
       }
@@ -83,20 +86,38 @@ class ItemProvider extends ChangeNotifier {
         listItems = itemsJson
             .map((json) => ItemModel.fromJson(Map<String, dynamic>.from(json)))
             .toList();
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('items_catalog', itemsJson);
 
         notifyListeners();
         return listItems;
       }
 
       if (listItems.isEmpty) {
-        loadMockItems();
+        final cached = await OfflineSyncService().readCache('items_catalog');
+        if (cached is List) {
+          listItems = cached
+              .whereType<Map>()
+              .map((json) => ItemModel.fromJson(Map<String, dynamic>.from(json)))
+              .toList();
+          notifyListeners();
+        }
       }
       return listItems;
     } catch (e) {
-      debugPrint('Error fetching items: $e');
-      if (listItems.isEmpty) {
-        loadMockItems();
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache('items_catalog');
+        if (cached is List) {
+          listItems = cached
+              .whereType<Map>()
+              .map((json) => ItemModel.fromJson(Map<String, dynamic>.from(json)))
+              .toList();
+          notifyListeners();
+          return listItems;
+        }
       }
+      debugPrint('Error fetching items: $e');
       return listItems;
     } finally {
       isLoading = false;
@@ -107,6 +128,78 @@ class ItemProvider extends ChangeNotifier {
   void loadMockItems() {
     listItems = [];
     notifyListeners();
+  }
+
+  /// Deducts sold quantities locally after an offline sale is queued so reps
+  /// cannot accidentally oversell handheld stock before reconnection.
+  void applyLocalSaleDeduction(List<Map<String, dynamic>> soldItems) {
+    if (soldItems.isEmpty || listRepStocks.isEmpty) return;
+    bool changed = false;
+    final updated = List<RepStockModel>.from(listRepStocks);
+    for (final sold in soldItems) {
+      final itemId = sold['item_id'];
+      int remainingToDeduct = (sold['quantity'] as num?)?.toInt() ?? 0;
+      if (itemId == null || remainingToDeduct <= 0) continue;
+      for (int i = 0; i < updated.length && remainingToDeduct > 0; i++) {
+        final stock = updated[i];
+        if (stock.itemId != itemId) continue;
+        final taken = remainingToDeduct > stock.quantity
+            ? stock.quantity
+            : remainingToDeduct;
+        final newQty = (stock.quantity - taken).clamp(0, 9999999);
+        updated[i] = RepStockModel(
+          id: stock.id,
+          repId: stock.repId,
+          branchId: stock.branchId,
+          itemId: stock.itemId,
+          quantity: newQty,
+          reservedQuantity: stock.reservedQuantity,
+          unitCost: stock.unitCost,
+          unitPrice: stock.unitPrice,
+          totalValue: newQty * stock.unitPrice,
+          batchNumber: stock.batchNumber,
+          status: stock.status,
+          itemCode: stock.itemCode,
+          itemName: stock.itemName,
+          category: stock.category,
+          unit: stock.unit,
+        );
+        remainingToDeduct -= taken;
+        changed = true;
+      }
+    }
+    if (changed) {
+      listRepStocks = updated;
+      notifyListeners();
+    }
+  }
+
+  List<RepStockModel> _parseRepStockGroups(List<dynamic> listData) {
+    List<RepStockModel> parsedStocks = [];
+    for (var stockGroup in listData) {
+      if (stockGroup is Map) {
+        final groupMap = Map<String, dynamic>.from(stockGroup);
+        final parentStatus = groupMap['status']?.toString() ?? 'ACTIVE';
+        final repIdVal = groupMap['rep_id'];
+        final branchIdVal = groupMap['branch_id'];
+
+        if (groupMap.containsKey('items') && groupMap['items'] is List) {
+          for (var itemEntry in (groupMap['items'] as List)) {
+            if (itemEntry is Map) {
+              final itemMap = Map<String, dynamic>.from(itemEntry);
+              itemMap['rep_id'] = itemMap['rep_id'] ?? repIdVal;
+              itemMap['branch_id'] = itemMap['branch_id'] ?? branchIdVal;
+              itemMap['status'] = itemMap['status'] ?? parentStatus;
+              itemMap['id'] = itemMap['id'] ?? groupMap['id'];
+              parsedStocks.add(RepStockModel.fromJson(itemMap));
+            }
+          }
+        } else {
+          parsedStocks.add(RepStockModel.fromJson(groupMap));
+        }
+      }
+    }
+    return parsedStocks;
   }
 
   Future<List<RepStockModel>> getRepStocks(int repId) async {
@@ -134,33 +227,10 @@ class ItemProvider extends ChangeNotifier {
           listData = data;
         }
 
-        List<RepStockModel> parsedStocks = [];
-        for (var stockGroup in listData) {
-          if (stockGroup is Map) {
-            final groupMap = Map<String, dynamic>.from(stockGroup);
-            final parentStatus = groupMap['status']?.toString() ?? 'ACTIVE';
-            final repIdVal = groupMap['rep_id'];
-            final branchIdVal = groupMap['branch_id'];
-
-            if (groupMap.containsKey('items') && groupMap['items'] is List) {
-              for (var itemEntry in (groupMap['items'] as List)) {
-                if (itemEntry is Map) {
-                  final itemMap = Map<String, dynamic>.from(itemEntry);
-                  itemMap['rep_id'] = itemMap['rep_id'] ?? repIdVal;
-                  itemMap['branch_id'] = itemMap['branch_id'] ?? branchIdVal;
-                  itemMap['status'] = itemMap['status'] ?? parentStatus;
-                  itemMap['id'] = itemMap['id'] ?? groupMap['id'];
-                  parsedStocks.add(RepStockModel.fromJson(itemMap));
-                }
-              }
-            } else {
-              parsedStocks.add(RepStockModel.fromJson(groupMap));
-            }
-          }
-        }
-
-        listRepStocks = parsedStocks;
+        listRepStocks = _parseRepStockGroups(listData);
         _hasLoadedRepStocks = true;
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('rep_stocks_$repId', listData);
         debugPrint(
           'Fetched ${listRepStocks.length} flattened rep stock items for rep #$repId',
         );
@@ -168,6 +238,18 @@ class ItemProvider extends ChangeNotifier {
         return listRepStocks;
       }
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache(
+          'rep_stocks_$repId',
+        );
+        if (cached is List) {
+          listRepStocks = _parseRepStockGroups(cached);
+          _hasLoadedRepStocks = true;
+          notifyListeners();
+          return listRepStocks;
+        }
+      }
       debugPrint('Error fetching rep stocks: $e');
     } finally {
       isLoading = false;
@@ -194,10 +276,21 @@ class ItemProvider extends ChangeNotifier {
           listData = data;
         }
         listStockRequests = listData;
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('stock_requests', listData);
         notifyListeners();
         return listStockRequests;
       }
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache('stock_requests');
+        if (cached is List) {
+          listStockRequests = cached;
+          notifyListeners();
+          return listStockRequests;
+        }
+      }
       debugPrint('Error fetching stock requests: $e');
     }
     return listStockRequests;
@@ -218,10 +311,24 @@ class ItemProvider extends ChangeNotifier {
         listBranchStocks = listData
             .map((e) => BranchStockModel.fromJson(Map<String, dynamic>.from(e)))
             .toList();
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('branch_stocks', listData);
         notifyListeners();
         return listBranchStocks;
       }
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache('branch_stocks');
+        if (cached is List) {
+          listBranchStocks = cached
+              .whereType<Map>()
+              .map((e) => BranchStockModel.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          notifyListeners();
+          return listBranchStocks;
+        }
+      }
       debugPrint('Error fetching branch stocks: $e');
     }
     return listBranchStocks;

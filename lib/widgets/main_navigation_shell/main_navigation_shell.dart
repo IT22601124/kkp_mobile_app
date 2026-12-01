@@ -1,5 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../provider/auth_provider.dart';
+import '../../provider/bank_account_provider.dart';
+import '../../provider/item_provider.dart';
+import '../../provider/sales_provider.dart';
+import '../../provider/shop_provider.dart';
+import '../../services/offline_sync_service.dart';
 import '../../services/rep_notification_inbox.dart';
 import '../../services/notification_service.dart';
 import '../../screens/notifications_screen.dart';
@@ -14,7 +21,7 @@ import '../../screens/route_outlets_screen.dart';
 import '../../screens/shops_hub_screen.dart';
 import '../../screens/stock_requisition_screen.dart';
 import '../../theme/app_theme.dart';
-import '../profile_header_widget.dart';
+import '../offline_sync_banner.dart';
 
 class MainNavigationShell extends StatefulWidget {
   final bool isDarkMode;
@@ -55,14 +62,51 @@ class _MainNavigationShellState extends State<MainNavigationShell>
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final auth = context.read<AuthProvider>();
+      final sync = OfflineSyncService();
+      sync.onSyncedRefresh = _refreshAfterOfflineSync;
+      unawaited(sync.setActiveUser(auth.user?.id));
+      sync.startMonitoring();
       _notificationInbox.refresh();
       _handleInboxRequest();
     });
   }
 
+  Future<void> _refreshAfterOfflineSync() async {
+    if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    final shopProvider = context.read<ShopProvider>();
+    final itemProvider = context.read<ItemProvider>();
+    final salesProvider = context.read<SalesProvider>();
+    final bankAccountProvider = context.read<BankAccountProvider>();
+    final repId = auth.user?.id;
+    final branchId = auth.user?.repProfile?.branchId;
+    final today = DateTime.now().toIso8601String().substring(0, 10);
+
+    try {
+      await Future.wait([
+        shopProvider.getMyShops(),
+        shopProvider.getTodayVisitedShops(),
+        shopProvider.getCreditShops(),
+        if (repId != null) itemProvider.getRepStocks(repId),
+        salesProvider.getSales(startDate: today, endDate: today),
+        if (branchId != null)
+          bankAccountProvider.getBankAccounts(branchId: branchId),
+      ]);
+    } catch (e) {
+      debugPrint('Error refreshing providers after offline sync: $e');
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _notificationInbox.refresh();
+    if (state == AppLifecycleState.resumed) {
+      _notificationInbox.refresh();
+      final sync = OfflineSyncService();
+      if (sync.pendingCount > 0 || !sync.isOnline) {
+        unawaited(sync.syncPending());
+      }
+    }
   }
 
   void _handleInboxRequest() {
@@ -89,6 +133,8 @@ class _MainNavigationShellState extends State<MainNavigationShell>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     NotificationService().inboxRequested.removeListener(_handleInboxRequest);
+    OfflineSyncService().onSyncedRefresh = null;
+    OfflineSyncService().stopMonitoring();
     _notificationSubscription?.cancel();
     _notificationTimer?.cancel();
     _notificationInbox.dispose();
@@ -223,6 +269,43 @@ class _MainNavigationShellState extends State<MainNavigationShell>
                 _openInbox();
               },
             ),
+            ListenableBuilder(
+              listenable: OfflineSyncService(),
+              builder: (context, _) {
+                final count = OfflineSyncService().totalQueuedCount;
+                return ListTile(
+                  leading: Icon(
+                    Icons.sync_rounded,
+                    color: count > 0 ? AppColors.amberWarning : null,
+                  ),
+                  title: const Text('Offline Sync Queue'),
+                  trailing: count > 0
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.amberWarning,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '$count',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        )
+                      : null,
+                  onTap: () {
+                    Navigator.pop(context);
+                    showSyncQueueSheet(context);
+                  },
+                );
+              },
+            ),
             const Divider(),
             ListTile(
               leading: const Icon(Icons.logout, color: AppColors.roseDanger),
@@ -235,6 +318,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
               ),
               onTap: () {
                 Navigator.pop(context);
+                final queuedCount = OfflineSyncService().totalQueuedCount;
                 showDialog(
                   context: context,
                   builder: (ctx) => AlertDialog(
@@ -251,8 +335,10 @@ class _MainNavigationShellState extends State<MainNavigationShell>
                         ),
                       ],
                     ),
-                    content: const Text(
-                      'Are you sure you want to log out of your account?',
+                    content: Text(
+                      queuedCount > 0
+                          ? 'You have $queuedCount unsynced offline record(s). They will stay saved on this device for your account and sync when you sign back in. Log out anyway?'
+                          : 'Are you sure you want to log out of your account?',
                     ),
                     actions: [
                       TextButton(
@@ -281,6 +367,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
       body: SafeArea(
         child: Column(
           children: [
+            const OfflineSyncBanner(),
             Expanded(child: currentBody),
           ],
         ),

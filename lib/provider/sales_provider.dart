@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
+import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 
 class SalesProvider extends ChangeNotifier {
   bool isLoading = false;
@@ -71,6 +72,7 @@ class SalesProvider extends ChangeNotifier {
 
   Future<Map<String, dynamic>?> createSale({
     required int shopId,
+    String? shopName,
     int? branchId,
     int? dsrTripId,
     String? saleDate,
@@ -90,6 +92,21 @@ class SalesProvider extends ChangeNotifier {
   }) async {
     isLoading = true;
     notifyListeners();
+    final requestKey = OfflineSyncService.generateUuidV4();
+    final effectiveSaleDate =
+        saleDate ?? DateTime.now().toString().split('.').first;
+    final subtotal = items.fold<double>(
+      0.0,
+      (sum, it) =>
+          sum +
+          (((it['quantity'] as num?)?.toDouble() ?? 0.0) *
+              ((it['unit_price'] as num?)?.toDouble() ?? 0.0)),
+    );
+    final computedTotal = (subtotal - discount + tax).clamp(
+      0.0,
+      double.infinity,
+    );
+
     try {
       String? resolvedBankSlip = bankSlip;
       if ((resolvedBankSlip == null ||
@@ -117,10 +134,11 @@ class SalesProvider extends ChangeNotifier {
       }
 
       final payload = <String, dynamic>{
+        'request_key': requestKey,
         'shop_id': shopId,
         'branch_id': ?branchId,
         'dsr_trip_id': ?dsrTripId,
-        'sale_date': saleDate ?? DateTime.now().toString().split('.').first,
+        'sale_date': effectiveSaleDate,
         'payment_type': paymentType,
         'bank_account_id': ?bankAccountId,
         if (referenceNumber != null && referenceNumber.isNotEmpty)
@@ -142,6 +160,7 @@ class SalesProvider extends ChangeNotifier {
       final response = await _dioClient.post(ApiRoutes.salesUrl, data: payload);
 
       if (response.statusCode == 200 || response.statusCode == 201) {
+        OfflineSyncService().markOnline();
         final data = response.data;
         Map<String, dynamic>? createdSale;
         if (data is Map) {
@@ -158,6 +177,72 @@ class SalesProvider extends ChangeNotifier {
       }
       return null;
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        final persistedSlipPath = await OfflineSyncService()
+            .persistSlipFileForOffline(bankSlipFilePath);
+
+        List<Map<String, dynamic>>? offlinePayments;
+        if (payments != null && payments.isNotEmpty) {
+          offlinePayments = [];
+          for (final entry in payments) {
+            final copy = Map<String, dynamic>.from(entry);
+            final splitLocal = copy['slip_file_path']?.toString();
+            if (splitLocal != null && splitLocal.isNotEmpty) {
+              copy['slip_file_path'] = await OfflineSyncService()
+                  .persistSlipFileForOffline(splitLocal);
+            }
+            offlinePayments.add(copy);
+          }
+        }
+
+        final queuePayload = <String, dynamic>{
+          'request_key': requestKey,
+          'shop_id': shopId,
+          'branch_id': ?branchId,
+          'dsr_trip_id': ?dsrTripId,
+          'sale_date': effectiveSaleDate,
+          'payment_type': paymentType,
+          'bank_account_id': ?bankAccountId,
+          if (referenceNumber != null && referenceNumber.isNotEmpty)
+            'reference_number': referenceNumber,
+          if (bankSlip != null && bankSlip.isNotEmpty) 'bank_slip': bankSlip,
+          if (persistedSlipPath != null && persistedSlipPath.isNotEmpty)
+            'bank_slip_file_path': persistedSlipPath,
+          if (paymentDueDate != null && paymentDueDate.isNotEmpty)
+            'payment_due_date': paymentDueDate,
+          'status': status,
+          'discount': discount,
+          'tax': tax,
+          'paid_amount': paidAmount,
+          if (notes != null && notes.isNotEmpty) 'notes': notes,
+          'items': items,
+          if (offlinePayments != null && offlinePayments.isNotEmpty)
+            'payments': offlinePayments,
+        };
+
+        await OfflineSyncService().enqueue(
+          id: requestKey,
+          type: SyncItemType.createSale,
+          title: 'Sale • ${shopName ?? 'Shop #$shopId'}',
+          subtitle:
+              '$paymentType • LKR ${computedTotal.toStringAsFixed(2)} (${items.length} item${items.length == 1 ? '' : 's'})',
+          payload: queuePayload,
+        );
+
+        final offlineSaleCode =
+            'OFFLINE-${requestKey.substring(0, 8).toUpperCase()}';
+        lastCreatedSale = {
+          ...queuePayload,
+          'sale_code': offlineSaleCode,
+          'total_amount': computedTotal,
+          'due_amount': (computedTotal - paidAmount).clamp(0.0, double.infinity),
+          'offline_queued': true,
+        };
+        _addCreatedSaleToLoadedRange();
+        notifyListeners();
+        return lastCreatedSale;
+      }
+
       debugPrint('Create sale error: $e');
       rethrow;
     } finally {
@@ -200,13 +285,35 @@ class SalesProvider extends ChangeNotifier {
         _salesStartDate = startDate;
         _salesEndDate = endDate;
         _hasLoadedSales = true;
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache(
+          'sales_${startDate ?? 'all'}_${endDate ?? 'all'}',
+          listSales,
+        );
         notifyListeners();
         return listSales;
       }
       return [];
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache(
+          'sales_${startDate ?? 'all'}_${endDate ?? 'all'}',
+        );
+        if (cached is List) {
+          listSales = cached
+              .whereType<Map>()
+              .map((s) => Map<String, dynamic>.from(s))
+              .toList();
+          _salesStartDate = startDate;
+          _salesEndDate = endDate;
+          _hasLoadedSales = true;
+          notifyListeners();
+          return listSales;
+        }
+      }
       debugPrint('Get sales error: $e');
-      return [];
+      return listSales;
     } finally {
       isLoading = false;
       notifyListeners();

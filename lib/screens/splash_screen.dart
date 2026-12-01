@@ -78,8 +78,6 @@ class _SplashScreenState extends State<SplashScreen> {
           Image.asset(
             ImageResource.splashScreenBackground,
             fit: BoxFit.cover,
-            color: Colors.black.withAlpha((0.7 * 255).toInt()),
-            colorBlendMode: BlendMode.darken,
             width: double.infinity,
             height: double.infinity,
           ),
@@ -91,66 +89,16 @@ class _SplashScreenState extends State<SplashScreen> {
               height: double.infinity,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  const SizedBox(height: 36),
-
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 96,
-                        height: 96,
-                        clipBehavior: Clip.antiAlias,
-                        decoration: BoxDecoration(
-                          color: Colors.black,
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
-                            color: AppColors.primaryOrange.withValues(alpha: 0.6),
-                            width: 1.5,
-                          ),
-                        ),
-                        child: Image.asset(
-                          ImageResource.logo,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-
-                      // App Title & Subtitle
-                      Column(
-                        children: [
-                          Text(
-                            'SB Distribution',
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          const Text(
-                            'Sales & Distribution System',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.white70,
-                              letterSpacing: 0.3,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  const Spacer(flex: 12),
-
-                  // Connection Error Box or Loading Indicator
+                  // Connection Error Box (shown only when server cannot be reached)
                   if (_hasConnectionError) ...[
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 32.0),
                       child: Container(
                         padding: const EdgeInsets.all(20),
                         decoration: BoxDecoration(
-                          color: Colors.black.withAlpha((0.85 * 255).toInt()),
+                          color: Colors.black.withAlpha((0.88 * 255).toInt()),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
                             color: AppColors.roseDanger,
@@ -249,40 +197,34 @@ class _SplashScreenState extends State<SplashScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 40),
                   ] else ...[
-                    // Hexagon Dots Loading Animation
-                    LoadingAnimationWidget.hexagonDots(
-                      color: AppColors.primaryOrange,
-                      size: 38,
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      _statusMessage,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: Colors.white70,
-                        fontWeight: FontWeight.w400,
-                        letterSpacing: 0.3,
+                    Padding(
+                      padding: EdgeInsets.only(
+                        bottom: MediaQuery.of(context).size.height * 0.145,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          LoadingAnimationWidget.hexagonDots(
+                            color: const Color(0xFFFF751F),
+                            size: 32,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _statusMessage,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.white,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
-
-                  const SizedBox(height: 24),
-
-                  // Bottom Footer Version Text
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 16.0),
-                    child: Text(
-                      'Version 1.0.0  |  Sundaram Multi-Brand',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.white38,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),

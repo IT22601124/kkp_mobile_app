@@ -5,9 +5,11 @@ import 'package:kkp_rep_mobile_app/models/route_model.dart';
 import 'package:kkp_rep_mobile_app/models/shop_model.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
 import 'package:kkp_rep_mobile_app/services/notification_service.dart';
+import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 
 class ShopProvider extends ChangeNotifier {
   bool isLoading = false;
+  bool lastOperationQueuedOffline = false;
   String? routeErrorMessage;
   final DioClient _dioClient = DioClient();
   List<ShopModel> listShops = [];
@@ -20,7 +22,9 @@ class ShopProvider extends ChangeNotifier {
 
   ShopProvider() {
     NotificationService().onShopUpdateReceived = () {
-      debugPrint('Shop push notification received. Refreshing shops and routes...');
+      debugPrint(
+        'Shop push notification received. Refreshing shops and routes...',
+      );
       getMyShops();
       getRoutes();
       getTodayVisitedShops();
@@ -66,24 +70,27 @@ class ShopProvider extends ChangeNotifier {
     double currentCreditBalance = 0.0,
   }) async {
     isLoading = true;
+    lastOperationQueuedOffline = false;
     notifyListeners();
+    final payload = {
+      "shop_name": shopName,
+      "owner_name": ownerName,
+      "phone": phone,
+      "address": address,
+      "route_id": routeId,
+      "latitude": latitude,
+      "longitude": longitude,
+      "credit_limit": creditLimit,
+      "current_credit_balance": currentCreditBalance,
+    };
     try {
       final response = await _dioClient.post(
         ApiRoutes.createShopUrl,
-        data: {
-          "shop_name": shopName,
-          "owner_name": ownerName,
-          "phone": phone,
-          "address": address,
-          "route_id": routeId,
-          "latitude": latitude,
-          "longitude": longitude,
-          "credit_limit": creditLimit,
-          "current_credit_balance": currentCreditBalance,
-        },
+        data: payload,
       );
 
       if (response.statusCode == 200 || response.statusCode == 201) {
+        OfflineSyncService().markOnline();
         final data = response.data;
         ShopModel? newShop;
         if (data is Map) {
@@ -102,6 +109,32 @@ class ShopProvider extends ChangeNotifier {
       }
       return null;
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        await OfflineSyncService().enqueue(
+          type: SyncItemType.createShop,
+          title: 'New Shop • $shopName',
+          subtitle: ownerName.isNotEmpty ? 'Owner: $ownerName' : address,
+          payload: payload,
+        );
+        final localShop = ShopModel(
+          id: -DateTime.now().millisecondsSinceEpoch,
+          routeId: routeId,
+          shopCode: 'PENDING-SYNC',
+          shopName: shopName,
+          ownerName: ownerName,
+          phone: phone,
+          address: address,
+          latitude: latitude,
+          longitude: longitude,
+          creditLimit: creditLimit,
+          currentCreditBalance: currentCreditBalance,
+          status: 'PENDING SYNC',
+        );
+        listShops.insert(0, localShop);
+        lastOperationQueuedOffline = true;
+        notifyListeners();
+        return localShop;
+      }
       debugPrint('Create shop error: $e');
       rethrow;
     } finally {
@@ -192,6 +225,8 @@ class ShopProvider extends ChangeNotifier {
             .toList();
         _hasLoadedTodayVisitedShops = true;
         _visitedShopsDate = _todayKey;
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('shops_today_visited_$_todayKey', shopsJson);
 
         debugPrint('Fetched ${todayVisitedShops.length} today visited shops');
         notifyListeners();
@@ -199,6 +234,22 @@ class ShopProvider extends ChangeNotifier {
       }
       return todayVisitedShops;
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache(
+          'shops_today_visited_$_todayKey',
+        );
+        if (cached is List) {
+          todayVisitedShops = cached
+              .whereType<Map>()
+              .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
+              .toList();
+          _hasLoadedTodayVisitedShops = true;
+          _visitedShopsDate = _todayKey;
+          notifyListeners();
+          return todayVisitedShops;
+        }
+      }
       debugPrint('Error fetching today visited shops: $e');
       return todayVisitedShops;
     } finally {
@@ -229,6 +280,8 @@ class ShopProvider extends ChangeNotifier {
         creditShops = shopsJson
             .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
             .toList();
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('shops_credit', shopsJson);
 
         debugPrint('Fetched ${creditShops.length} credit shops');
         notifyListeners();
@@ -236,6 +289,18 @@ class ShopProvider extends ChangeNotifier {
       }
       return creditShops;
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache('shops_credit');
+        if (cached is List) {
+          creditShops = cached
+              .whereType<Map>()
+              .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
+              .toList();
+          notifyListeners();
+          return creditShops;
+        }
+      }
       debugPrint('Error fetching credit shops: $e');
       return creditShops;
     } finally {
@@ -247,21 +312,69 @@ class ShopProvider extends ChangeNotifier {
   Future<bool> settleCredit({
     required int shopId,
     required double amount,
+    String? shopName,
   }) async {
     isLoading = true;
+    lastOperationQueuedOffline = false;
     notifyListeners();
+    final requestKey = OfflineSyncService.generateUuidV4();
     try {
       final response = await _dioClient.post(
         '${ApiRoutes.settleCreditUrl}/$shopId/settle-credit',
-        data: {'amount': amount},
+        data: {
+          'amount': amount,
+          'request_key': requestKey,
+        },
       );
 
       if (response.statusCode == 200) {
+        OfflineSyncService().markOnline();
         await getCreditShops();
         return true;
       }
       return false;
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        await OfflineSyncService().enqueue(
+          id: requestKey,
+          type: SyncItemType.settleCredit,
+          title: 'Credit Collection • ${shopName ?? 'Shop #$shopId'}',
+          subtitle: 'LKR ${amount.toStringAsFixed(2)}',
+          payload: {
+            'shop_id': shopId,
+            'amount': amount,
+            'request_key': requestKey,
+          },
+        );
+        // Optimistically update local credit shop balance
+        final idx = creditShops.indexWhere((s) => s.id == shopId);
+        if (idx != -1) {
+          final existing = creditShops[idx];
+          final updatedDue =
+              (existing.currentCreditBalance - amount).clamp(0.0, double.infinity);
+          if (updatedDue <= 0.009) {
+            creditShops.removeAt(idx);
+          } else {
+            creditShops[idx] = ShopModel(
+              id: existing.id,
+              routeId: existing.routeId,
+              shopCode: existing.shopCode,
+              shopName: existing.shopName,
+              ownerName: existing.ownerName,
+              phone: existing.phone,
+              address: existing.address,
+              latitude: existing.latitude,
+              longitude: existing.longitude,
+              creditLimit: existing.creditLimit,
+              currentCreditBalance: updatedDue,
+              status: existing.status,
+            );
+          }
+        }
+        lastOperationQueuedOffline = true;
+        notifyListeners();
+        return true;
+      }
       debugPrint('Settle credit error: $e');
       return false;
     } finally {
@@ -307,6 +420,11 @@ class ShopProvider extends ChangeNotifier {
             .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
             .toList();
         _hasLoadedRouteShops = routeId == null;
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache(
+          'shops_route_${routeId ?? 'assigned'}',
+          shopsJson,
+        );
 
         notifyListeners();
         return listShops;
@@ -324,6 +442,21 @@ class ShopProvider extends ChangeNotifier {
         throw Exception(
           'You are not assigned to a route, please contact admin',
         );
+      }
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache(
+          'shops_route_${routeId ?? 'assigned'}',
+        );
+        if (cached is List) {
+          listShops = cached
+              .whereType<Map>()
+              .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
+              .toList();
+          _hasLoadedRouteShops = routeId == null;
+          notifyListeners();
+          return listShops;
+        }
       }
       debugPrint('Error fetching shops by route: $e');
       return listShops;
@@ -360,6 +493,8 @@ class ShopProvider extends ChangeNotifier {
         listRoutes = routesJson
             .map((json) => RouteModel.fromJson(Map<String, dynamic>.from(json)))
             .toList();
+        OfflineSyncService().markOnline();
+        await OfflineSyncService().saveCache('routes', routesJson);
 
         debugPrint('Fetched ${listRoutes.length} routes from API');
         notifyListeners();
@@ -367,6 +502,18 @@ class ShopProvider extends ChangeNotifier {
       }
       return listRoutes;
     } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache('routes');
+        if (cached is List) {
+          listRoutes = cached
+              .whereType<Map>()
+              .map((json) => RouteModel.fromJson(Map<String, dynamic>.from(json)))
+              .toList();
+          notifyListeners();
+          return listRoutes;
+        }
+      }
       debugPrint('Error fetching routes: $e');
       return listRoutes;
     }

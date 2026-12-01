@@ -473,10 +473,23 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
               }
 
               Navigator.pop(ctx);
-              final success = await context.read<ShopProvider>().settleCredit(shopId: shop.id, amount: amount);
+              final shopProvider = context.read<ShopProvider>();
+              final success = await shopProvider.settleCredit(
+                shopId: shop.id,
+                amount: amount,
+                shopName: shop.shopName,
+              );
 
               if (mounted) {
-                if (success) {
+                if (success && shopProvider.lastOperationQueuedOffline) {
+                  AppSnackBar.showWarning(
+                    context,
+                    title: 'No Signal — Saved Offline',
+                    message:
+                        'Collected LKR ${amount.toStringAsFixed(2)} from ${shop.shopName}. Saved locally and will sync automatically when signal returns.',
+                    duration: const Duration(seconds: 4),
+                  );
+                } else if (success) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text('Successfully collected LKR ${amount.toStringAsFixed(2)} from ${shop.shopName}!'),

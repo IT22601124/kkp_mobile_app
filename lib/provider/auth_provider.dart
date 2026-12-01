@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:kkp_rep_mobile_app/models/user_model.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
 import 'package:kkp_rep_mobile_app/services/notification_service.dart';
+import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 
 class AuthProvider extends ChangeNotifier {
   bool _isLoggedIn = false;
@@ -65,6 +67,8 @@ class AuthProvider extends ChangeNotifier {
 
                 if (userMap != null) {
                   _user = UserModel.fromJson(userMap);
+                  await prefs.setString('cached_user_json', jsonEncode(userMap));
+                  await OfflineSyncService().setActiveUser(_user?.id);
                   debugPrint(
                     'User data loaded from token: ${_user?.name}, avatar: ${_user?.avatarUrl}',
                   );
@@ -73,6 +77,7 @@ class AuthProvider extends ChangeNotifier {
             }
 
             _isLoggedIn = true;
+            OfflineSyncService().markOnline();
             notifyListeners();
 
             // Refresh FCM device token on backend if already authenticated
@@ -93,8 +98,22 @@ class AuthProvider extends ChangeNotifier {
             await logout();
             return false;
           }
-          // If network is offline/unreachable, allow offline session cached token
+          // If network is offline/unreachable, restore cached user session so rep can work offline
           if (e.response != null) rethrow;
+          OfflineSyncService().markOffline();
+          final cachedUserRaw = prefs.getString('cached_user_json');
+          if (cachedUserRaw != null && cachedUserRaw.isNotEmpty) {
+            try {
+              final cachedMap = Map<String, dynamic>.from(
+                jsonDecode(cachedUserRaw) as Map,
+              );
+              _user = UserModel.fromJson(cachedMap);
+              await OfflineSyncService().setActiveUser(_user?.id);
+              _isLoggedIn = true;
+              notifyListeners();
+              return true;
+            } catch (_) {}
+          }
           _isLoggedIn = false;
           return false;
         }
@@ -166,11 +185,16 @@ class AuthProvider extends ChangeNotifier {
           _adoptToken(token);
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('auth_token', token);
+          if (_user != null) {
+            await prefs.setString('cached_user_json', jsonEncode(_user!.toJson()));
+          }
         }
 
         if (token == null || token.isEmpty || _user == null) {
           throw Exception('The server returned an incomplete login response.');
         }
+        await OfflineSyncService().setActiveUser(_user?.id);
+        OfflineSyncService().markOnline();
         _isLoggedIn = true;
         notifyListeners();
 
@@ -269,6 +293,10 @@ class AuthProvider extends ChangeNotifier {
         }
 
         _user = UserModel.fromJson(userMap);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('cached_user_json', jsonEncode(userMap));
+        await OfflineSyncService().setActiveUser(_user?.id);
+        OfflineSyncService().markOnline();
         notifyListeners();
       }
     } catch (e) {
@@ -314,6 +342,8 @@ class AuthProvider extends ChangeNotifier {
       _dioClient.clearAuthToken();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('auth_token');
+      await prefs.remove('cached_user_json');
+      await OfflineSyncService().setActiveUser(null);
       notifyListeners();
     }
   }

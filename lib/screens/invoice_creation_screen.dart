@@ -2490,6 +2490,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                       final result = await salesProvider
                                           .createSale(
                                             shopId: _selectedShop!.id,
+                                            shopName: _selectedShop?.shopName,
                                             paymentType: paymentType,
                                             bankAccountId:
                                                 paymentType == 'ONLINE'
@@ -2587,19 +2588,38 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                           );
                                           _showSaleSuccessDialog(receiptData);
                                           _clearCart();
-                                          final repId = context
-                                              .read<AuthProvider>()
-                                              .user
-                                              ?.id;
-                                          if (repId != null) {
-                                            await context
+                                          final isOfflineQueued =
+                                              result['offline_queued'] == true;
+                                          if (isOfflineQueued) {
+                                            context
                                                 .read<ItemProvider>()
-                                                .getRepStocks(repId);
-                                          }
-                                          if (context.mounted) {
-                                            await context
-                                                .read<ShopProvider>()
-                                                .getTodayVisitedShops();
+                                                .applyLocalSaleDeduction(
+                                                  itemsPayload,
+                                                );
+                                            AppSnackBar.showWarning(
+                                              context,
+                                              title: 'No Signal — Saved Offline',
+                                              message:
+                                                  'Sale ($saleCode) saved locally and will sync automatically when signal returns.',
+                                              duration: const Duration(
+                                                seconds: 4,
+                                              ),
+                                            );
+                                          } else {
+                                            final repId = context
+                                                .read<AuthProvider>()
+                                                .user
+                                                ?.id;
+                                            if (repId != null) {
+                                              await context
+                                                  .read<ItemProvider>()
+                                                  .getRepStocks(repId);
+                                            }
+                                            if (context.mounted) {
+                                              await context
+                                                  .read<ShopProvider>()
+                                                  .getTodayVisitedShops();
+                                            }
                                           }
                                         }
                                       }

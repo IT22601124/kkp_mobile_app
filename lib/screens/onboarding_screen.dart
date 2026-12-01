@@ -75,16 +75,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   Row(
                     children: [
                       Container(
-                        width: 36,
-                        height: 36,
+                        width: 38,
+                        height: 38,
                         clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          color: Colors.black,
+                          color: const Color(0xFFFF751F),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Image.asset(
                           ImageResource.logo,
-                          fit: BoxFit.cover,
+                          fit: BoxFit.contain,
                         ),
                       ),
                       const SizedBox(width: 8),
