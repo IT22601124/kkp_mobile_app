@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
+import 'package:kkp_rep_mobile_app/models/credit_limit_request_model.dart';
 import 'package:kkp_rep_mobile_app/models/route_model.dart';
 import 'package:kkp_rep_mobile_app/models/shop_model.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
@@ -9,6 +10,7 @@ import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 
 class ShopProvider extends ChangeNotifier {
   bool isLoading = false;
+  bool isLoadingCreditLimitRequests = false;
   bool lastOperationQueuedOffline = false;
   String? routeErrorMessage;
   final DioClient _dioClient = DioClient();
@@ -16,6 +18,7 @@ class ShopProvider extends ChangeNotifier {
   List<ShopModel> todayVisitedShops = [];
   List<ShopModel> creditShops = [];
   List<RouteModel> listRoutes = [];
+  List<CreditLimitRequestModel> creditLimitRequests = [];
   bool _hasLoadedRouteShops = false;
   bool _hasLoadedTodayVisitedShops = false;
   String? _visitedShopsDate;
@@ -28,6 +31,7 @@ class ShopProvider extends ChangeNotifier {
       getMyShops();
       getRoutes();
       getTodayVisitedShops();
+      getCreditLimitRequests();
     };
   }
 
@@ -66,13 +70,12 @@ class ShopProvider extends ChangeNotifier {
     required int routeId,
     required double latitude,
     required double longitude,
-    required double creditLimit,
-    double currentCreditBalance = 0.0,
+    String? shopCode,
   }) async {
     isLoading = true;
     lastOperationQueuedOffline = false;
     notifyListeners();
-    final payload = {
+    final payload = <String, dynamic>{
       "shop_name": shopName,
       "owner_name": ownerName,
       "phone": phone,
@@ -80,8 +83,8 @@ class ShopProvider extends ChangeNotifier {
       "route_id": routeId,
       "latitude": latitude,
       "longitude": longitude,
-      "credit_limit": creditLimit,
-      "current_credit_balance": currentCreditBalance,
+      if (shopCode != null && shopCode.trim().isNotEmpty)
+        "shop_code": shopCode.trim(),
     };
     try {
       final response = await _dioClient.post(
@@ -126,8 +129,8 @@ class ShopProvider extends ChangeNotifier {
           address: address,
           latitude: latitude,
           longitude: longitude,
-          creditLimit: creditLimit,
-          currentCreditBalance: currentCreditBalance,
+          creditLimit: 0.0,
+          currentCreditBalance: 0.0,
           status: 'PENDING SYNC',
         );
         listShops.insert(0, localShop);
@@ -152,7 +155,7 @@ class ShopProvider extends ChangeNotifier {
     required int routeId,
     required double latitude,
     required double longitude,
-    required double creditLimit,
+    String? shopCode,
   }) async {
     isLoading = true;
     notifyListeners();
@@ -167,7 +170,8 @@ class ShopProvider extends ChangeNotifier {
           "route_id": routeId,
           "latitude": latitude,
           "longitude": longitude,
-          "credit_limit": creditLimit,
+          if (shopCode != null && shopCode.trim().isNotEmpty)
+            "shop_code": shopCode.trim(),
         },
       );
 
@@ -201,6 +205,142 @@ class ShopProvider extends ChangeNotifier {
     }
   }
 
+  Future<List<CreditLimitRequestModel>> getCreditLimitRequests({
+    int? shopId,
+    String? status,
+  }) async {
+    isLoadingCreditLimitRequests = true;
+    notifyListeners();
+    try {
+      final queryParams = <String, dynamic>{};
+      if (shopId != null) queryParams['shop_id'] = shopId;
+      if (status != null && status.isNotEmpty) queryParams['status'] = status;
+
+      final response = await _dioClient.get(
+        ApiRoutes.creditLimitRequestsUrl,
+        queryParameters: queryParams.isNotEmpty ? queryParams : null,
+      );
+
+      if (response.statusCode == 200) {
+        OfflineSyncService().markOnline();
+        final data = response.data;
+        List<dynamic> listJson = [];
+        if (data is Map && data['data'] is List) {
+          listJson = data['data'];
+        } else if (data is List) {
+          listJson = data;
+        }
+        creditLimitRequests = listJson
+            .whereType<Map>()
+            .map(
+              (m) => CreditLimitRequestModel.fromJson(
+                Map<String, dynamic>.from(m),
+              ),
+            )
+            .toList();
+        await OfflineSyncService().saveCache('credit_limit_requests', listJson);
+        notifyListeners();
+        return creditLimitRequests;
+      }
+    } catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        final cached = await OfflineSyncService().readCache(
+          'credit_limit_requests',
+        );
+        if (cached is List) {
+          creditLimitRequests = cached
+              .whereType<Map>()
+              .map(
+                (m) => CreditLimitRequestModel.fromJson(
+                  Map<String, dynamic>.from(m),
+                ),
+              )
+              .toList();
+          notifyListeners();
+          return creditLimitRequests;
+        }
+      }
+      debugPrint('Error fetching credit limit requests: $e');
+    } finally {
+      isLoadingCreditLimitRequests = false;
+      notifyListeners();
+    }
+    return creditLimitRequests;
+  }
+
+  Future<CreditLimitRequestModel> requestCreditLimitChange({
+    required int shopId,
+    required double requestedCreditLimit,
+    String? reason,
+  }) async {
+    try {
+      final response = await _dioClient.post(
+        '${ApiRoutes.createShopUrl}/$shopId/credit-limit-requests',
+        data: {
+          'requested_credit_limit': requestedCreditLimit,
+          if (reason != null && reason.trim().isNotEmpty)
+            'reason': reason.trim(),
+        },
+      );
+
+      OfflineSyncService().markOnline();
+      final rawData = response.data is Map && response.data['data'] is Map
+          ? Map<String, dynamic>.from(response.data['data'] as Map)
+          : Map<String, dynamic>.from(response.data as Map);
+
+      final created = CreditLimitRequestModel.fromJson(rawData);
+      creditLimitRequests.insert(0, created);
+
+      // Update matching shop in memory so pending badge appears immediately.
+      final idx = listShops.indexWhere((s) => s.id == shopId);
+      if (idx != -1) {
+        final s = listShops[idx];
+        listShops[idx] = ShopModel(
+          id: s.id,
+          routeId: s.routeId,
+          shopCode: s.shopCode,
+          shopName: s.shopName,
+          ownerName: s.ownerName,
+          phone: s.phone,
+          address: s.address,
+          latitude: s.latitude,
+          longitude: s.longitude,
+          creditLimit: s.creditLimit,
+          currentCreditBalance: s.currentCreditBalance,
+          status: s.status,
+          pendingCreditLimitRequestId: created.id,
+          pendingRequestedCreditLimit: created.requestedCreditLimit,
+          pendingCreditLimitReason: created.reason,
+        );
+      }
+      notifyListeners();
+      return created;
+    } on DioException catch (e) {
+      if (OfflineSyncService.isNetworkError(e)) {
+        OfflineSyncService().markOffline();
+        throw Exception(
+          'No signal. Please try submitting the credit limit request when back online.',
+        );
+      }
+      final respData = e.response?.data;
+      if (respData is Map) {
+        if (respData['errors'] is Map) {
+          final errors = respData['errors'] as Map;
+          for (final v in errors.values) {
+            if (v is List && v.isNotEmpty) {
+              throw Exception(v.first.toString());
+            }
+          }
+        }
+        if (respData['message'] != null) {
+          throw Exception(respData['message'].toString());
+        }
+      }
+      throw Exception('Failed to submit credit limit request.');
+    }
+  }
+
   Future<List<ShopModel>> getTodayVisitedShops() async {
     isLoading = true;
     notifyListeners();
@@ -226,7 +366,10 @@ class ShopProvider extends ChangeNotifier {
         _hasLoadedTodayVisitedShops = true;
         _visitedShopsDate = _todayKey;
         OfflineSyncService().markOnline();
-        await OfflineSyncService().saveCache('shops_today_visited_$_todayKey', shopsJson);
+        await OfflineSyncService().saveCache(
+          'shops_today_visited_$_todayKey',
+          shopsJson,
+        );
 
         debugPrint('Fetched ${todayVisitedShops.length} today visited shops');
         notifyListeners();
@@ -242,7 +385,9 @@ class ShopProvider extends ChangeNotifier {
         if (cached is List) {
           todayVisitedShops = cached
               .whereType<Map>()
-              .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
+              .map(
+                (json) => ShopModel.fromJson(Map<String, dynamic>.from(json)),
+              )
               .toList();
           _hasLoadedTodayVisitedShops = true;
           _visitedShopsDate = _todayKey;
@@ -295,7 +440,9 @@ class ShopProvider extends ChangeNotifier {
         if (cached is List) {
           creditShops = cached
               .whereType<Map>()
-              .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
+              .map(
+                (json) => ShopModel.fromJson(Map<String, dynamic>.from(json)),
+              )
               .toList();
           notifyListeners();
           return creditShops;
@@ -321,10 +468,7 @@ class ShopProvider extends ChangeNotifier {
     try {
       final response = await _dioClient.post(
         '${ApiRoutes.settleCreditUrl}/$shopId/settle-credit',
-        data: {
-          'amount': amount,
-          'request_key': requestKey,
-        },
+        data: {'amount': amount, 'request_key': requestKey},
       );
 
       if (response.statusCode == 200) {
@@ -350,8 +494,10 @@ class ShopProvider extends ChangeNotifier {
         final idx = creditShops.indexWhere((s) => s.id == shopId);
         if (idx != -1) {
           final existing = creditShops[idx];
-          final updatedDue =
-              (existing.currentCreditBalance - amount).clamp(0.0, double.infinity);
+          final updatedDue = (existing.currentCreditBalance - amount).clamp(
+            0.0,
+            double.infinity,
+          );
           if (updatedDue <= 0.009) {
             creditShops.removeAt(idx);
           } else {
@@ -451,7 +597,9 @@ class ShopProvider extends ChangeNotifier {
         if (cached is List) {
           listShops = cached
               .whereType<Map>()
-              .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
+              .map(
+                (json) => ShopModel.fromJson(Map<String, dynamic>.from(json)),
+              )
               .toList();
           _hasLoadedRouteShops = routeId == null;
           notifyListeners();
@@ -508,7 +656,9 @@ class ShopProvider extends ChangeNotifier {
         if (cached is List) {
           listRoutes = cached
               .whereType<Map>()
-              .map((json) => RouteModel.fromJson(Map<String, dynamic>.from(json)))
+              .map(
+                (json) => RouteModel.fromJson(Map<String, dynamic>.from(json)),
+              )
               .toList();
           notifyListeners();
           return listRoutes;

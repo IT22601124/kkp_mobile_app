@@ -8,6 +8,7 @@ import '../provider/auth_provider.dart';
 import '../provider/shop_provider.dart';
 import '../theme/app_theme.dart';
 import 'package:kkp_rep_mobile_app/widgets/app_snack_bar.dart';
+import '../widgets/credit_limit_request_sheet.dart';
 import '../widgets/location_status_chip.dart';
 import '../widgets/register_shop_bottom_sheet.dart';
 
@@ -157,7 +158,6 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
 
   void _showShopDetailsModal(ShopModel shop) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final double availableCredit = (shop.creditLimit - shop.currentCreditBalance).clamp(0.0, double.infinity);
 
     showModalBottomSheet(
       context: context,
@@ -294,6 +294,66 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 12),
+
+                if (shop.hasPendingCreditLimitRequest)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.amberWarning.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppColors.amberWarning.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.hourglass_top_rounded,
+                          size: 17,
+                          color: AppColors.amberWarning,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Credit Limit Request Pending: LKR ${(shop.pendingRequestedCreditLimit ?? 0).toStringAsFixed(2)} (Awaiting Admin Approval)',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.amberWarning,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (shop.id > 0)
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        showCreditLimitRequestSheet(context, shop);
+                      },
+                      icon: const Icon(
+                        Icons.request_quote_outlined,
+                        size: 18,
+                      ),
+                      label: const Text(
+                        'Request Credit Limit Change',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.primaryOrange,
+                        side: const BorderSide(color: AppColors.primaryOrange),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 16),
 
                 // Shop Information Details List
@@ -439,7 +499,7 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Total Count Header & Refresh
+              // Total Count Header, Requests History & Refresh
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -447,11 +507,36 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                     'Registered Shops (${filteredShops.length})',
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh, size: 20, color: AppColors.cyanAccent),
-                    onPressed: _fetchShops,
-                    constraints: const BoxConstraints(),
-                    padding: EdgeInsets.zero,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => showMyCreditLimitRequestsSheet(context),
+                        icon: const Icon(
+                          Icons.verified_user_outlined,
+                          size: 16,
+                          color: AppColors.amberWarning,
+                        ),
+                        label: const Text(
+                          'Limit Requests',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.amberWarning,
+                          ),
+                        ),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.refresh, size: 20, color: AppColors.cyanAccent),
+                        onPressed: _fetchShops,
+                        constraints: const BoxConstraints(),
+                        padding: EdgeInsets.zero,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -557,13 +642,35 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                                                 shopLng: shop.longitude,
                                                 compact: true,
                                               ),
-                                              Text(
-                                                'Credit: LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: shop.currentCreditBalance > 0 ? AppColors.roseDanger : AppColors.emeraldSuccess,
-                                                ),
+                                              Column(
+                                                crossAxisAlignment: CrossAxisAlignment.end,
+                                                children: [
+                                                  Text(
+                                                    'Limit: LKR ${shop.creditLimit.toStringAsFixed(0)} • Due: LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: shop.currentCreditBalance > 0 ? AppColors.roseDanger : AppColors.emeraldSuccess,
+                                                    ),
+                                                  ),
+                                                  if (shop.hasPendingCreditLimitRequest)
+                                                    Container(
+                                                      margin: const EdgeInsets.only(top: 3),
+                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                      decoration: BoxDecoration(
+                                                        color: AppColors.amberWarning.withValues(alpha: 0.16),
+                                                        borderRadius: BorderRadius.circular(5),
+                                                      ),
+                                                      child: Text(
+                                                        'Limit Req Pending: LKR ${(shop.pendingRequestedCreditLimit ?? 0).toStringAsFixed(0)}',
+                                                        style: const TextStyle(
+                                                          fontSize: 9.5,
+                                                          fontWeight: FontWeight.bold,
+                                                          color: AppColors.amberWarning,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
                                             ],
                                           ),

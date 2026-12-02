@@ -17,6 +17,7 @@ import '../theme/app_theme.dart';
 import '../widgets/profile_header_widget.dart';
 import '../widgets/register_shop_bottom_sheet.dart';
 import '../widgets/request_stock_screen.dart';
+import '../widgets/shop_details_bottom_sheet.dart';
 import 'notifications_screen.dart';
 
 class HomeDashboardScreen extends StatefulWidget {
@@ -289,364 +290,381 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _buildSalesHero(
-                monthlyRevenue: monthlyRevenue,
-                todayRevenue: todayRevenue,
-                monthlyTarget: _monthlyTarget,
-                targetLoaded: _targetLoaded,
-                percentage: percentage,
-                ratio: ratio,
-                lastDay: lastDay,
-                month: _monthName(now.month),
-                isLoading: salesLoading,
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildActionCard(
-                      title: 'Register Shop',
-                      subtitle: '+ Add Retail Outlet',
-                      icon: Icons.storefront_outlined,
-                      colors: const [Color(0xFF079B88), Color(0xFF006C78)],
-                      onTap: () => RegisterShopBottomSheet.show(context),
+                      monthlyRevenue: monthlyRevenue,
+                      todayRevenue: todayRevenue,
+                      monthlyTarget: _monthlyTarget,
+                      targetLoaded: _targetLoaded,
+                      percentage: percentage,
+                      ratio: ratio,
+                      lastDay: lastDay,
+                      month: _monthName(now.month),
+                      isLoading: salesLoading,
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _buildActionCard(
-                      title: 'Request Stock',
-                      subtitle: 'Multi-Item Hub Request',
-                      icon: Icons.inventory_2_outlined,
-                      colors: const [Color(0xFF5661D5), Color(0xFF28328D)],
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const RequestStockScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              // 4. Handheld Stock Balance Header
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      const Text(
-                        'Handheld Stock Balance',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (repStocks.isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.primaryOrange.withAlpha(
-                              (0.15 * 255).toInt(),
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${repStocks.length} Items',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.primaryOrange,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  GestureDetector(
-                    onTap: () => widget.onNavigateTab(1),
-                    child: const Row(
+                    const SizedBox(height: 12),
+                    Row(
                       children: [
-                        Text(
-                          'View All',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppColors.primaryOrange,
-                            fontWeight: FontWeight.bold,
+                        Expanded(
+                          child: _buildActionCard(
+                            title: 'Register Shop',
+                            subtitle: '+ Add Retail Outlet',
+                            icon: Icons.storefront_outlined,
+                            colors: const [
+                              Color(0xFF079B88),
+                              Color(0xFF006C78),
+                            ],
+                            onTap: () => RegisterShopBottomSheet.show(context),
                           ),
                         ),
-                        SizedBox(width: 4),
-                        Icon(
-                          Icons.arrow_forward,
-                          size: 14,
-                          color: AppColors.primaryOrange,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildActionCard(
+                            title: 'Request Stock',
+                            subtitle: 'Multi-Item Hub Request',
+                            icon: Icons.inventory_2_outlined,
+                            colors: const [
+                              Color(0xFF5661D5),
+                              Color(0xFF28328D),
+                            ],
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      const RequestStockScreen(),
+                                ),
+                              );
+                            },
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              stockLoading
-                  ? Center(
-                      child: LoadingAnimationWidget.hexagonDots(
-                        color: AppColors.primaryOrange,
-                        size: 24,
-                      ),
-                    )
-                  : repStocks.isEmpty
-                  ? Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.darkCard
-                            : AppColors.lightCard,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        'No handheld stock currently assigned.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: isDark
-                              ? AppColors.darkTextSub
-                              : AppColors.lightTextSub,
-                        ),
-                      ),
-                    )
-                  : SizedBox(
-                      height: 110,
-                      child: ListView.builder(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: repStocks.length,
-                        itemBuilder: (ctx, index) {
-                          return _buildStockCard(repStocks[index], isDark);
-                        },
-                      ),
-                    ),
-              const SizedBox(height: 24),
-
-              // 5. Route Outlets
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Route Outlets',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.2,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${routeShops.length} shops assigned for today',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isDark
-                              ? AppColors.darkTextSub
-                              : AppColors.lightTextSub,
-                        ),
-                      ),
-                    ],
-                  ),
-                  TextButton.icon(
-                    onPressed: () => widget.onNavigateTab(2),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.primaryOrange,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                    label: const Text(
-                      'View all',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? AppColors.darkCard.withValues(alpha: 0.82)
-                      : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isDark
-                        ? AppColors.darkBorder
-                        : const Color(0xFFE5EAF0),
-                  ),
-                  boxShadow: isDark
-                      ? null
-                      : [
-                          BoxShadow(
-                            color: const Color(
-                              0xFF0F172A,
-                            ).withValues(alpha: 0.05),
-                            blurRadius: 18,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                ),
-                child: Column(
-                  children: [
+                    const SizedBox(height: 20),
+                    // 4. Handheld Stock Balance Header
                     Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: AppColors.emeraldSuccess.withValues(
-                              alpha: 0.12,
+                        Row(
+                          children: [
+                            const Text(
+                              'Handheld Stock Balance',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: const Icon(
-                            Icons.route_rounded,
-                            color: AppColors.emeraldSuccess,
-                            size: 21,
-                          ),
+                            const SizedBox(width: 8),
+                            if (repStocks.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primaryOrange.withAlpha(
+                                    (0.15 * 255).toInt(),
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '${repStocks.length} Items',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.primaryOrange,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
-                        const SizedBox(width: 11),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        GestureDetector(
+                          onTap: () => widget.onNavigateTab(1),
+                          child: const Row(
                             children: [
                               Text(
-                                '$visitedRouteShopCount of ${routeShops.length} completed',
+                                'View All',
                                 style: TextStyle(
                                   fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark
-                                      ? AppColors.darkTextMain
-                                      : AppColors.lightTextMain,
+                                  color: AppColors.primaryOrange,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                routeShops.isEmpty
-                                    ? 'No outlets assigned'
-                                    : '${routeShops.length - visitedRouteShopCount} visits remaining',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: isDark
-                                      ? AppColors.darkTextSub
-                                      : AppColors.lightTextSub,
-                                ),
+                              SizedBox(width: 4),
+                              Icon(
+                                Icons.arrow_forward,
+                                size: 14,
+                                color: AppColors.primaryOrange,
                               ),
                             ],
-                          ),
-                        ),
-                        Text(
-                          '${(routeProgress * 100).round()}%',
-                          style: const TextStyle(
-                            color: AppColors.emeraldSuccess,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(99),
-                      child: LinearProgressIndicator(
-                        value: routeProgress,
-                        minHeight: 6,
-                        backgroundColor: isDark
-                            ? AppColors.darkInput
-                            : const Color(0xFFE8EDF3),
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          AppColors.emeraldSuccess,
+                    stockLoading
+                        ? Center(
+                            child: LoadingAnimationWidget.hexagonDots(
+                              color: AppColors.primaryOrange,
+                              size: 24,
+                            ),
+                          )
+                        : repStocks.isEmpty
+                        ? Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppColors.darkCard
+                                  : AppColors.lightCard,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              'No handheld stock currently assigned.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isDark
+                                    ? AppColors.darkTextSub
+                                    : AppColors.lightTextSub,
+                              ),
+                            ),
+                          )
+                        : SizedBox(
+                            height: 110,
+                            child: ListView.builder(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: repStocks.length,
+                              itemBuilder: (ctx, index) {
+                                return _buildStockCard(
+                                  repStocks[index],
+                                  isDark,
+                                );
+                              },
+                            ),
+                          ),
+                    const SizedBox(height: 24),
+
+                    // 5. Route Outlets
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Route Outlets',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${routeShops.length} shops assigned for today',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? AppColors.darkTextSub
+                                    : AppColors.lightTextSub,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
+                        TextButton.icon(
+                          onPressed: () => widget.onNavigateTab(2),
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.primaryOrange,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(
+                            Icons.arrow_forward_rounded,
+                            size: 16,
+                          ),
+                          label: const Text(
+                            'View all',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              shopsLoading
-                  ? SizedBox(
-                      height: 88,
-                      child: Center(
-                        child: LoadingAnimationWidget.hexagonDots(
-                          color: AppColors.primaryOrange,
-                          size: 24,
-                        ),
-                      ),
-                    )
-                  : routeShops.isEmpty
-                  ? Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 24,
-                      ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkCard : Colors.white,
+                        color: isDark
+                            ? AppColors.darkCard.withValues(alpha: 0.82)
+                            : Colors.white,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: isDark
                               ? AppColors.darkBorder
                               : const Color(0xFFE5EAF0),
                         ),
+                        boxShadow: isDark
+                            ? null
+                            : [
+                                BoxShadow(
+                                  color: const Color(
+                                    0xFF0F172A,
+                                  ).withValues(alpha: 0.05),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                       ),
                       child: Column(
                         children: [
-                          const Icon(
-                            Icons.storefront_outlined,
-                            color: AppColors.primaryOrange,
-                            size: 30,
+                          Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: AppColors.emeraldSuccess.withValues(
+                                    alpha: 0.12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: const Icon(
+                                  Icons.route_rounded,
+                                  color: AppColors.emeraldSuccess,
+                                  size: 21,
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '$visitedRouteShopCount of ${routeShops.length} completed',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark
+                                            ? AppColors.darkTextMain
+                                            : AppColors.lightTextMain,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      routeShops.isEmpty
+                                          ? 'No outlets assigned'
+                                          : '${routeShops.length - visitedRouteShopCount} visits remaining',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: isDark
+                                            ? AppColors.darkTextSub
+                                            : AppColors.lightTextSub,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                '${(routeProgress * 100).round()}%',
+                                style: const TextStyle(
+                                  color: AppColors.emeraldSuccess,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'No shops found for your route',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: isDark
-                                  ? AppColors.darkTextMain
-                                  : AppColors.lightTextMain,
+                          const SizedBox(height: 12),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(99),
+                            child: LinearProgressIndicator(
+                              value: routeProgress,
+                              minHeight: 6,
+                              backgroundColor: isDark
+                                  ? AppColors.darkInput
+                                  : const Color(0xFFE8EDF3),
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                AppColors.emeraldSuccess,
+                              ),
                             ),
                           ),
                         ],
                       ),
-                    )
-                  : ListView.separated(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: routeShops.take(5).length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (ctx, index) {
-                        final shop = routeShops[index];
-                        final isVisited = visitedShopIds.contains(shop.id);
-                        return _buildOutletCard(
-                          context,
-                          name: shop.shopName,
-                          code: shop.shopCode.isNotEmpty
-                              ? shop.shopCode
-                              : 'SH-${shop.id}',
-                          address: shop.address,
-                          isVisited: isVisited,
-                          isDark: isDark,
-                          onTap: () => widget.onNavigateTab(2),
-                        );
-                      },
                     ),
-              const SizedBox(height: 80), // Padding for bottom nav / FAB
+                    const SizedBox(height: 12),
+                    shopsLoading
+                        ? SizedBox(
+                            height: 88,
+                            child: Center(
+                              child: LoadingAnimationWidget.hexagonDots(
+                                color: AppColors.primaryOrange,
+                                size: 24,
+                              ),
+                            ),
+                          )
+                        : routeShops.isEmpty
+                        ? Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 24,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark ? AppColors.darkCard : Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : const Color(0xFFE5EAF0),
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                const Icon(
+                                  Icons.storefront_outlined,
+                                  color: AppColors.primaryOrange,
+                                  size: 30,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'No shops found for your route',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? AppColors.darkTextMain
+                                        : AppColors.lightTextMain,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : ListView.separated(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: routeShops.take(5).length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (ctx, index) {
+                              final shop = routeShops[index];
+                              final isVisited = visitedShopIds.contains(
+                                shop.id,
+                              );
+                              return _buildOutletCard(
+                                context,
+                                name: shop.shopName,
+                                code: shop.shopCode.isNotEmpty
+                                    ? shop.shopCode
+                                    : 'SH-${shop.id}',
+                                address: shop.address,
+                                isVisited: isVisited,
+                                isDark: isDark,
+                                onTap: () =>
+                                    showShopDetailsBottomSheet(context, shop),
+                              );
+                            },
+                          ),
+                    const SizedBox(height: 80), // Padding for bottom nav / FAB
                   ],
                 ),
               ),

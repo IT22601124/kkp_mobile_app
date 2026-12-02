@@ -11,6 +11,12 @@ class ShopModel {
   final double creditLimit;
   final double currentCreditBalance;
   final String status;
+  final int? pendingCreditLimitRequestId;
+  final double? pendingRequestedCreditLimit;
+  final String? pendingCreditLimitReason;
+
+  bool get hasPendingCreditLimitRequest =>
+      pendingCreditLimitRequestId != null && pendingCreditLimitRequestId! > 0;
 
   ShopModel({
     required this.id,
@@ -25,6 +31,9 @@ class ShopModel {
     required this.creditLimit,
     required this.currentCreditBalance,
     required this.status,
+    this.pendingCreditLimitRequestId,
+    this.pendingRequestedCreditLimit,
+    this.pendingCreditLimitReason,
   });
 
   factory ShopModel.fromJson(Map<String, dynamic> json) {
@@ -41,19 +50,45 @@ class ShopModel {
       return int.tryParse(val.toString()) ?? 0;
     }
 
+    final rawPending =
+        json['pending_credit_limit_request'] ??
+        json['pendingCreditLimitRequest'];
+    int? pendingReqId;
+    double? pendingReqLimit;
+    String? pendingReqReason;
+    if (rawPending is Map) {
+      final idVal = parseInt(rawPending['id']);
+      if (idVal > 0) {
+        pendingReqId = idVal;
+        pendingReqLimit = parseDouble(
+          rawPending['requested_credit_limit'] ??
+              rawPending['requestedCreditLimit'],
+        );
+        pendingReqReason = rawPending['reason']?.toString();
+      }
+    }
+
     return ShopModel(
       id: parseInt(json['id']),
       routeId: parseInt(json['route_id'] ?? json['routeId'] ?? 1),
-      shopCode: json['shop_code']?.toString() ?? json['shopCode']?.toString() ?? '',
-      shopName: json['shop_name']?.toString() ?? json['shopName']?.toString() ?? '',
-      ownerName: json['owner_name']?.toString() ?? json['ownerName']?.toString() ?? '',
+      shopCode:
+          json['shop_code']?.toString() ?? json['shopCode']?.toString() ?? '',
+      shopName:
+          json['shop_name']?.toString() ?? json['shopName']?.toString() ?? '',
+      ownerName:
+          json['owner_name']?.toString() ?? json['ownerName']?.toString() ?? '',
       phone: json['phone']?.toString() ?? '',
       address: json['address']?.toString() ?? '',
       latitude: parseDouble(json['latitude']),
       longitude: parseDouble(json['longitude']),
       creditLimit: parseDouble(json['credit_limit'] ?? json['creditLimit']),
-      currentCreditBalance: parseDouble(json['current_credit_balance'] ?? json['currentCreditBalance']),
+      currentCreditBalance: parseDouble(
+        json['current_credit_balance'] ?? json['currentCreditBalance'],
+      ),
       status: json['status']?.toString() ?? 'GOOD',
+      pendingCreditLimitRequestId: pendingReqId,
+      pendingRequestedCreditLimit: pendingReqLimit,
+      pendingCreditLimitReason: pendingReqReason,
     );
   }
 

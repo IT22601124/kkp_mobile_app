@@ -7,6 +7,7 @@ import '../models/shop_model.dart';
 import '../models/route_model.dart';
 import '../provider/shop_provider.dart';
 import '../theme/app_theme.dart';
+import 'credit_limit_request_sheet.dart';
 import 'shop_map_picker_screen.dart';
 
 class RegisterShopBottomSheet extends StatefulWidget {
@@ -40,8 +41,6 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
   final _ownerController = TextEditingController(text: '');
   final _phoneController = TextEditingController(text: '');
   final _addressController = TextEditingController(text: '');
-  final _creditLimitController = TextEditingController(text: '');
-  final _creditBalanceController = TextEditingController(text: '');
 
   RouteModel? _selectedRouteModel;
   bool _isLoadingRoutes = true;
@@ -60,9 +59,7 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
       _ownerController.text = shop.ownerName;
       _phoneController.text = shop.phone;
       _addressController.text = shop.address;
-      _creditLimitController.text = shop.creditLimit.toString();
-      _creditBalanceController.text = shop.currentCreditBalance.toString();
-      
+
       if (shop.latitude != 0 && shop.longitude != 0) {
         _selectedLatLng = LatLng(shop.latitude, shop.longitude);
         _latLongCoordinates = '${shop.latitude.toStringAsFixed(4)}° N, ${shop.longitude.toStringAsFixed(4)}° E (Pinned)';
@@ -71,6 +68,16 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadRoutes();
     });
+  }
+
+  @override
+  void dispose() {
+    _shopNameController.dispose();
+    _shopCodeController.dispose();
+    _ownerController.dispose();
+    _phoneController.dispose();
+    _addressController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadRoutes() async {
@@ -131,11 +138,10 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
     setState(() => _isSubmitting = true);
 
     final shopName = _shopNameController.text.trim();
+    final shopCode = _shopCodeController.text.trim();
     final ownerName = _ownerController.text.trim();
     final phone = _phoneController.text.trim();
     final address = _addressController.text.trim();
-    final creditLimit = double.tryParse(_creditLimitController.text.trim()) ?? 100000.0;
-    final currentCreditBalance = double.tryParse(_creditBalanceController.text.trim()) ?? 0.0;
     final routeId = _selectedRouteModel?.id ?? 1;
 
     final scaffoldMessenger = ScaffoldMessenger.of(context);
@@ -152,7 +158,7 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
           routeId: routeId,
           latitude: _selectedLatLng.latitude,
           longitude: _selectedLatLng.longitude,
-          creditLimit: creditLimit,
+          shopCode: shopCode.isNotEmpty ? shopCode : null,
         );
         if (navigator.canPop()) {
           navigator.pop();
@@ -173,8 +179,7 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
           routeId: routeId,
           latitude: _selectedLatLng.latitude,
           longitude: _selectedLatLng.longitude,
-          creditLimit: creditLimit,
-          currentCreditBalance: currentCreditBalance,
+          shopCode: shopCode.isNotEmpty ? shopCode : null,
         );
         if (navigator.canPop()) {
           navigator.pop();
@@ -234,10 +239,13 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Register New Retail Shop Outlet',
-                  style: TextStyle(
+                Text(
+                  widget.shopToEdit != null
+                      ? 'Edit Retail Shop Outlet'
+                      : 'Register New Retail Shop Outlet',
+                  style: const TextStyle(
                     fontSize: 18,
+                    fontWeight: FontWeight.bold,
                     color: AppColors.emeraldSuccess,
                   ),
                 ),
@@ -332,17 +340,205 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
                     ),
                     const SizedBox(height: 14),
 
-                    // Credit Limit (LKR)
-                    const Text('Credit Limit (LKR)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.darkTextSub)),
+                    // Credit Limit (Read-Only — Managed via Admin Approval)
+                    const Text(
+                      'Credit Limit (LKR)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: AppColors.darkTextSub,
+                      ),
+                    ),
                     const SizedBox(height: 6),
-                    TextField(controller: _creditLimitController, keyboardType: TextInputType.number),
+                    Consumer<ShopProvider>(
+                      builder: (context, shopProvider, _) {
+                        ShopModel? liveShop = widget.shopToEdit;
+                        if (liveShop != null) {
+                          final idx = shopProvider.listShops.indexWhere(
+                            (s) => s.id == liveShop!.id,
+                          );
+                          if (idx != -1) {
+                            liveShop = shopProvider.listShops[idx];
+                          }
+                        }
+                        final double limitVal = liveShop?.creditLimit ?? 0.0;
+                        final bool isPending =
+                            liveShop?.hasPendingCreditLimitRequest == true;
+
+                        return Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppColors.darkInput
+                                : AppColors.lightInput,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: isPending
+                                  ? AppColors.amberWarning.withValues(
+                                      alpha: 0.6,
+                                    )
+                                  : (isDark
+                                        ? AppColors.darkBorder
+                                        : AppColors.lightBorder),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.lock_outline_rounded,
+                                    size: 18,
+                                    color: AppColors.amberWarning,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'LKR ${limitVal.toStringAsFixed(2)}',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark
+                                            ? AppColors.darkTextMain
+                                            : AppColors.lightTextMain,
+                                      ),
+                                    ),
+                                  ),
+                                  if (liveShop != null &&
+                                      liveShop.id > 0 &&
+                                      !isPending)
+                                    OutlinedButton.icon(
+                                      onPressed: () {
+                                        showCreditLimitRequestSheet(
+                                          context,
+                                          liveShop!,
+                                        );
+                                      },
+                                      icon: const Icon(
+                                        Icons.request_quote_outlined,
+                                        size: 15,
+                                      ),
+                                      label: const Text(
+                                        'Request Change',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            AppColors.primaryOrange,
+                                        side: const BorderSide(
+                                          color: AppColors.primaryOrange,
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              if (isPending && liveShop != null)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.amberWarning.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    'Pending Admin Approval: Requested LKR ${(liveShop.pendingRequestedCreditLimit ?? 0).toStringAsFixed(2)}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.amberWarning,
+                                    ),
+                                  ),
+                                )
+                              else
+                                Text(
+                                  widget.shopToEdit != null
+                                      ? 'Credit limit cannot be edited directly. Submit a request for Admin approval.'
+                                      : 'New outlets start with LKR 0.00 credit limit. After registering, request a credit limit for Admin approval.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark
+                                        ? AppColors.darkTextSub
+                                        : AppColors.lightTextSub,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                     const SizedBox(height: 14),
 
-                    // Current Credit Balance (LKR)
-                    const Text('Current Credit Balance (LKR)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.darkTextSub)),
-                    const SizedBox(height: 6),
-                    TextField(controller: _creditBalanceController, keyboardType: TextInputType.number),
-                    const SizedBox(height: 14),
+                    if (widget.shopToEdit != null) ...[
+                      const Text(
+                        'Current Credit Balance (LKR)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.darkTextSub,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.darkInput
+                              : AppColors.lightInput,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isDark
+                                ? AppColors.darkBorder
+                                : AppColors.lightBorder,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'LKR ${widget.shopToEdit!.currentCreditBalance.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                                color:
+                                    widget.shopToEdit!.currentCreditBalance > 0
+                                    ? AppColors.roseDanger
+                                    : AppColors.emeraldSuccess,
+                              ),
+                            ),
+                            Text(
+                              'Auto-tracked from invoices',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? AppColors.darkTextSub
+                                    : AppColors.lightTextSub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
 
                     // Choose Route Dropdown
                     const Text('Assign Route', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.darkTextSub)),
@@ -416,8 +612,10 @@ class _RegisterShopBottomSheetState extends State<RegisterShopBottomSheet> {
                         width: 20,
                         child: LoadingAnimationWidget.fallingDot(color: Colors.white, size: 36),
                       )
-                    : const Text(
-                        'Register Retail Outlet on Route',
+                    : Text(
+                        widget.shopToEdit != null
+                            ? 'Update Retail Outlet Details'
+                            : 'Register Retail Outlet on Route',
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                       ),
               ),
