@@ -1,6 +1,6 @@
 class ApiRoutes {
   static const String notificationsUrl = 'mobile/notifications';
-  // static const String baseUrl = 'https://api.sundarambrothers.com/api/v1/';
+   //static const String baseUrl = 'https://api.sundarambrothers.com/api/v1/';
  static const String baseUrl = 'http://10.174.211.111:8000/api/v1/';
  // // Use http://10.0.2.2:8000 for Android Emulator, or your local IP for physical device
   static const String loginUrl = 'mobile/rep/login';
@@ -26,6 +26,7 @@ class ApiRoutes {
   static const String dailySettlementUrl = 'mobile/daily-settlement';
   static const String dailySettlementHistoryUrl =
       'mobile/daily-settlement/history';
+  static const String mobileCashDepositsUrl = 'mobile/cash-deposits';
   static const String mobileTargetUrl = 'mobile/target';
   static const String salesUrl = 'sales';
   static const String uploadBankSlipUrl = 'mobile/upload-bank-slip';

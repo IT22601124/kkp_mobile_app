@@ -53,14 +53,17 @@ class DioClient {
             options.contentType = Headers.multipartFormDataContentType;
           }
           options.headers.remove('Authorization');
-          if (_authToken != null && _authToken!.isNotEmpty) {
+          final skipAuth = options.extra['skipAuth'] == true;
+          if (!skipAuth && _authToken != null && _authToken!.isNotEmpty) {
             options.headers['Authorization'] = 'Bearer $_authToken';
           }
           return handler.next(options);
         },
         onResponse: (response, handler) {
-          if (response.requestOptions.extra['sessionVersion'] !=
-              _sessionVersion) {
+          final skipAuth = response.requestOptions.extra['skipAuth'] == true;
+          if (!skipAuth &&
+              response.requestOptions.extra['sessionVersion'] !=
+                  _sessionVersion) {
             return handler.reject(
               DioException(
                 requestOptions: response.requestOptions,

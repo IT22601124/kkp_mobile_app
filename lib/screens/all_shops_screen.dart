@@ -8,6 +8,7 @@ import '../provider/auth_provider.dart';
 import '../provider/shop_provider.dart';
 import '../theme/app_theme.dart';
 import 'package:kkp_rep_mobile_app/widgets/app_snack_bar.dart';
+import '../widgets/all_shops_map_screen.dart';
 import '../widgets/credit_limit_request_sheet.dart';
 import '../widgets/location_status_chip.dart';
 import '../widgets/register_shop_bottom_sheet.dart';
@@ -483,6 +484,25 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const AllShopsMapScreen(),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.map_outlined, size: 17),
+                    label: const Text('Map', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.cyanAccent,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   ElevatedButton(
                     onPressed: () {
                       RegisterShopBottomSheet.show(context);
@@ -490,7 +510,7 @@ class _AllShopsScreenState extends State<AllShopsScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.amberWarning,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                     child: const Text('Create', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),

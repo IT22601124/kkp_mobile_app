@@ -14,6 +14,7 @@ import '../models/rep_stock_model.dart';
 import '../services/notification_service.dart';
 import '../services/rep_notification_inbox.dart';
 import '../theme/app_theme.dart';
+import '../widgets/all_shops_map_screen.dart';
 import '../widgets/profile_header_widget.dart';
 import '../widgets/register_shop_bottom_sheet.dart';
 import '../widgets/request_stock_screen.dart';
@@ -469,24 +470,56 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                             ),
                           ],
                         ),
-                        TextButton.icon(
-                          onPressed: () => widget.onNavigateTab(2),
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppColors.primaryOrange,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          icon: const Icon(
-                            Icons.arrow_forward_rounded,
-                            size: 16,
-                          ),
-                          label: const Text(
-                            'View all',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton.icon(
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const AllShopsMapScreen(),
+                                  ),
+                                );
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.cyanAccent,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: const Icon(Icons.map_outlined, size: 16),
+                              label: const Text(
+                                'Map',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
+                            TextButton.icon(
+                              onPressed: () => widget.onNavigateTab(2),
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.primaryOrange,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              icon: const Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                'View all',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),

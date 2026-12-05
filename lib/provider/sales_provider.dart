@@ -431,6 +431,88 @@ class SalesProvider extends ChangeNotifier {
     }
   }
 
+  Future<Map<String, dynamic>> transferCashToBank({
+    required int bankAccountId,
+    required double amount,
+    required String date,
+    String? slipReference,
+    String? slipFilePath,
+    String? notes,
+  }) async {
+    final requestKey = OfflineSyncService.generateUuidV4();
+    String? uploadedSlipPath;
+    if (slipFilePath != null && slipFilePath.isNotEmpty) {
+      uploadedSlipPath = await uploadBankSlip(slipFilePath);
+    }
+
+    final payload = <String, dynamic>{
+      'request_key': requestKey,
+      'bank_account_id': bankAccountId,
+      'amount': double.parse(amount.toStringAsFixed(2)),
+      'date': date,
+      if (slipReference != null && slipReference.trim().isNotEmpty)
+        'slip_reference': slipReference.trim(),
+      if (uploadedSlipPath != null && uploadedSlipPath.isNotEmpty)
+        'deposit_slip_image': uploadedSlipPath,
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+    };
+
+    try {
+      final response = await _dioClient.post(
+        ApiRoutes.mobileCashDepositsUrl,
+        data: payload,
+      );
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final body = response.data;
+        if (body is Map) {
+          final target = body['data'] is Map ? body['data'] as Map : body;
+          return Map<String, dynamic>.from(target);
+        }
+      }
+      throw Exception('Unable to record cash-to-bank transfer.');
+    } on DioException catch (e) {
+      throw Exception(_extractErrorMessage(e, 'Failed to transfer cash to bank.'));
+    }
+  }
+
+  Future<Map<String, dynamic>> deleteCashDeposit(int depositId) async {
+    try {
+      final response = await _dioClient.delete(
+        '${ApiRoutes.mobileCashDepositsUrl}/$depositId',
+      );
+      if (response.statusCode == 200) {
+        final body = response.data;
+        if (body is Map) {
+          final target = body['data'] is Map ? body['data'] as Map : body;
+          return Map<String, dynamic>.from(target);
+        }
+      }
+      throw Exception('Unable to remove cash deposit.');
+    } on DioException catch (e) {
+      throw Exception(_extractErrorMessage(e, 'Failed to remove cash deposit.'));
+    }
+  }
+
+  String _extractErrorMessage(DioException e, String fallback) {
+    final data = e.response?.data;
+    if (data is Map) {
+      final errors = data['errors'];
+      if (errors is Map && errors.isNotEmpty) {
+        final first = errors.values.first;
+        if (first is List && first.isNotEmpty) {
+          return first.first.toString();
+        }
+        if (first != null) return first.toString();
+      }
+      final msg = data['message']?.toString();
+      if (msg != null && msg.trim().isNotEmpty) return msg.trim();
+    }
+    if (OfflineSyncService.isNetworkError(e)) {
+      return 'Internet connection is required to transfer cash to bank.';
+    }
+    return fallback;
+  }
+
   Future<List<Map<String, dynamic>>> getDailySettlementHistory() async {
     isLoading = true;
     notifyListeners();

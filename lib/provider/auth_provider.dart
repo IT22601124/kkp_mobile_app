@@ -67,7 +67,10 @@ class AuthProvider extends ChangeNotifier {
 
                 if (userMap != null) {
                   _user = UserModel.fromJson(userMap);
-                  await prefs.setString('cached_user_json', jsonEncode(userMap));
+                  await prefs.setString(
+                    'cached_user_json',
+                    jsonEncode(userMap),
+                  );
                   await OfflineSyncService().setActiveUser(_user?.id);
                   debugPrint(
                     'User data loaded from token: ${_user?.name}, avatar: ${_user?.avatarUrl}',
@@ -126,10 +129,14 @@ class AuthProvider extends ChangeNotifier {
 
   Future<bool> login(String phone, String password) async {
     try {
-      // Retrieve FCM device token if available
+      debugPrint('Attempting rep login for $phone...');
+      // Retrieve FCM device token if available (short timeout so login never hangs)
       String? fcmToken;
       try {
-        fcmToken = await NotificationService().getOrFetchFcmToken();
+        fcmToken = await NotificationService().getOrFetchFcmToken().timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => null,
+        );
       } catch (e) {
         debugPrint('FCM Token fetch failed before login: $e');
       }
@@ -146,7 +153,9 @@ class AuthProvider extends ChangeNotifier {
       final response = await _dioClient.post(
         ApiRoutes.loginUrl,
         data: requestPayload,
+        options: Options(extra: const {'skipAuth': true}),
       );
+      debugPrint('Login response status: ${response.statusCode}');
 
       final data = response.data;
       if (data is Map && data['success'] == false) {
@@ -186,7 +195,10 @@ class AuthProvider extends ChangeNotifier {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('auth_token', token);
           if (_user != null) {
-            await prefs.setString('cached_user_json', jsonEncode(_user!.toJson()));
+            await prefs.setString(
+              'cached_user_json',
+              jsonEncode(_user!.toJson()),
+            );
           }
         }
 

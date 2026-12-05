@@ -8,6 +8,7 @@ import 'package:kkp_rep_mobile_app/dio/dio_client.dart';
 import 'package:kkp_rep_mobile_app/models/dsr_rep_profile.dart';
 import 'package:kkp_rep_mobile_app/provider/sales_provider.dart';
 import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
+import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_snack_bar.dart';
 
@@ -33,8 +34,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
   String _selectedFilter = 'Today';
   DateTimeRange? _selectedDateRange;
 
-  final ScrollController _scrollController = ScrollController();
-  final GlobalKey _reportSectionKey = GlobalKey();
+  final ValueNotifier<int> _salesUiRevision = ValueNotifier<int>(0);
 
   bool _isLoadingKpis = false;
   double _totalRevenue = 0.0;
@@ -168,7 +168,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _salesUiRevision.dispose();
     super.dispose();
   }
 
@@ -185,6 +185,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
     setState(() {
       _isLoadingKpis = true;
     });
+    _salesUiRevision.value++;
 
     try {
       final salesProvider = Provider.of<SalesProvider>(context, listen: false);
@@ -319,6 +320,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           _totalCommission = revenue * (rate / 100.0);
           _fetchedTransactions = updatedTransactions.take(15).toList();
         });
+        _salesUiRevision.value++;
       }
     } catch (e) {
       debugPrint('Error fetching KPIs: $e');
@@ -327,11 +329,12 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         setState(() {
           _isLoadingKpis = false;
         });
+        _salesUiRevision.value++;
       }
     }
   }
 
-  void _selectFilter(String filter) async {
+  Future<void> _selectFilter(String filter) async {
     if (filter == 'Date Range') {
       final now = DateTime.now();
       final pickedRange = await showDateRangePicker(
@@ -365,6 +368,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
           _selectedFilter = 'Date Range';
           _selectedDateRange = pickedRange;
         });
+        _salesUiRevision.value++;
         AppSnackBar.showSuccess(
           context,
           message:
@@ -377,6 +381,7 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         _selectedFilter = filter;
         _selectedDateRange = null;
       });
+      _salesUiRevision.value++;
       AppSnackBar.showInfo(
         context,
         message: 'Sales data filtered for "$filter"',
@@ -911,8 +916,9 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         XFile(file.path),
       ], text: 'Sales Report - $_selectedFilter');
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         AppSnackBar.showError(context, message: 'Failed to export PDF: $e');
+      }
     }
   }
 
@@ -954,95 +960,131 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         XFile(file.path),
       ], text: 'Sales Report - $_selectedFilter');
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         AppSnackBar.showError(context, message: 'Failed to export CSV: $e');
+      }
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final kpis = _kpis;
+  Widget _buildSheetDragHandle(bool isDark) {
+    return Center(
+      child: Container(
+        width: 40,
+        height: 4,
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: (isDark ? AppColors.darkTextSub : AppColors.lightTextSub)
+              .withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    );
+  }
 
-    return Scaffold(
-      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          controller: _scrollController,
-          padding: const EdgeInsets.all(16.0),
+  void _showQuickActionsModal() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Quick Action Buttons Grid (Reports, Targets, Inventory, Commissions)
-              const Text(
-                'QUICK ACTIONS & MODULES:',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primaryOrange,
-                  letterSpacing: 0.5,
-                ),
+              _buildSheetDragHandle(isDark),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Quick Action Modules',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.primaryOrange,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Choose a module to open',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isDark
+                                ? AppColors.darkTextSub
+                                : AppColors.lightTextSub,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-
+              const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
                     child: InkWell(
                       onTap: () {
-                        if (_reportSectionKey.currentContext != null) {
-                          Scrollable.ensureVisible(
-                            _reportSectionKey.currentContext!,
-                            duration: const Duration(milliseconds: 600),
-                            curve: Curves.easeInOut,
-                            alignment: 0.0,
-                          );
-                        }
+                        Navigator.pop(ctx);
+                        _showSalesModal();
                       },
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(16),
                       child: Container(
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           color: isDark
-                              ? AppColors.darkCard
-                              : AppColors.lightCard,
-                          borderRadius: BorderRadius.circular(14),
+                              ? AppColors.darkInput
+                              : AppColors.lightInput,
+                          borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: AppColors.cyanAccent.withAlpha(
-                              (0.4 * 255).toInt(),
-                            ),
+                            color: AppColors.cyanAccent.withValues(alpha: 0.45),
                           ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
-                              padding: const EdgeInsets.all(8),
+                              padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
-                                color: AppColors.cyanAccent.withAlpha(
-                                  (0.15 * 255).toInt(),
+                                color: AppColors.cyanAccent.withValues(
+                                  alpha: 0.16,
                                 ),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
                                 Icons.bar_chart_rounded,
                                 color: AppColors.cyanAccent,
-                                size: 20,
+                                size: 22,
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
                             const Text(
                               'Sales Reports',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                fontSize: 13,
+                                fontSize: 14,
                               ),
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 3),
                             Text(
-                              'Audit & exports',
+                              'Audit, filter & exports',
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 11,
                                 color: isDark
                                     ? AppColors.darkTextSub
                                     : AppColors.lightTextSub,
@@ -1054,22 +1096,23 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                     ),
                   ),
                   const SizedBox(width: 12),
-
-                  // 2. Targets Button
                   Expanded(
                     child: InkWell(
-                      onTap: _showTargetModal,
-                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showTargetModal();
+                      },
+                      borderRadius: BorderRadius.circular(16),
                       child: Container(
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           color: isDark
-                              ? AppColors.darkCard
-                              : AppColors.lightCard,
-                          borderRadius: BorderRadius.circular(14),
+                              ? AppColors.darkInput
+                              : AppColors.lightInput,
+                          borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: AppColors.primaryOrange.withAlpha(
-                              (0.4 * 255).toInt(),
+                            color: AppColors.primaryOrange.withValues(
+                              alpha: 0.45,
                             ),
                           ),
                         ),
@@ -1077,32 +1120,32 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Container(
-                              padding: const EdgeInsets.all(8),
+                              padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
-                                color: AppColors.primaryOrange.withAlpha(
-                                  (0.15 * 255).toInt(),
+                                color: AppColors.primaryOrange.withValues(
+                                  alpha: 0.16,
                                 ),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
-                                Icons.track_changes,
+                                Icons.track_changes_rounded,
                                 color: AppColors.primaryOrange,
-                                size: 20,
+                                size: 22,
                               ),
                             ),
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 12),
                             const Text(
                               'Sales Targets',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                fontSize: 13,
+                                fontSize: 14,
                               ),
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: 3),
                             Text(
                               'Goal vs progress',
                               style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 11,
                                 color: isDark
                                     ? AppColors.darkTextSub
                                     : AppColors.lightTextSub,
@@ -1116,174 +1159,684 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-
-              Row(children: [const SizedBox(width: 12)]),
-              const SizedBox(height: 20),
-
-              // Sales Period Filter Options (Today, Weekly, Monthly, Yearly, Date Range)
-              Row(
-                key: _reportSectionKey,
-                children: const [
-                  Icon(
-                    Icons.filter_list,
-                    color: AppColors.primaryOrange,
-                    size: 18,
+              InkWell(
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onToggleTheme();
+                },
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
                   ),
-                  SizedBox(width: 8),
-                  Text(
-                    'SALES TIME PERIOD FILTER:',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primaryOrange,
-                      letterSpacing: 0.5,
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkInput : AppColors.lightInput,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _filterOptions.map((option) {
-                    final isSelected = _selectedFilter == option;
-                    return Container(
-                      margin: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.purpleAccent.withValues(alpha: 0.15),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          widget.isDarkMode
+                              ? Icons.light_mode_rounded
+                              : Icons.dark_mode_rounded,
+                          color: AppColors.purpleAccent,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (option == 'Date Range') ...[
-                              const Icon(Icons.date_range, size: 14),
-                              const SizedBox(width: 4),
-                            ],
                             Text(
-                              option == 'Date Range' &&
-                                      _selectedDateRange != null
-                                  ? '${_formatDate(_selectedDateRange!.start)} - ${_formatDate(_selectedDateRange!.end)}'
-                                  : option,
-                              style: TextStyle(
-                                fontSize: 12,
+                              widget.isDarkMode
+                                  ? 'Switch to Light Mode'
+                                  : 'Switch to Dark Mode',
+                              style: const TextStyle(
+                                fontSize: 13,
                                 fontWeight: FontWeight.bold,
-                                color: isSelected
-                                    ? Colors.white
-                                    : (isDark
-                                          ? AppColors.darkTextMain
-                                          : AppColors.lightTextMain),
+                              ),
+                            ),
+                            Text(
+                              'Current theme: ${widget.isDarkMode ? 'Dark' : 'Light'}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? AppColors.darkTextSub
+                                    : AppColors.lightTextSub,
                               ),
                             ),
                           ],
                         ),
-                        selected: isSelected,
-                        selectedColor: AppColors.primaryOrange,
-                        backgroundColor: isDark
-                            ? AppColors.darkCard
-                            : AppColors.lightCard,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                          side: BorderSide(
-                            color: isSelected
-                                ? AppColors.primaryOrange
-                                : (isDark
-                                      ? AppColors.darkBorder
-                                      : AppColors.lightBorder),
-                          ),
-                        ),
-                        onSelected: (_) => _selectFilter(option),
                       ),
-                    );
-                  }).toList(),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: isDark
+                            ? AppColors.darkTextSub
+                            : AppColors.lightTextSub,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-              // KPI Cards Row (Filtered Total Sales Revenue & Rep Commissions)
+  void _showSalesModal() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+          ),
+          child: ValueListenableBuilder<int>(
+            valueListenable: _salesUiRevision,
+            builder: (sheetCtx, _, _) {
+              final kpis = _kpis;
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildSheetDragHandle(isDark),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Sales Reports & History',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.primaryOrange,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Filter period, export PDF/CSV & inspect bills',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: isDark
+                                      ? AppColors.darkTextSub
+                                      : AppColors.lightTextSub,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Refresh sales',
+                          icon: const Icon(
+                            Icons.refresh_rounded,
+                            size: 20,
+                            color: AppColors.cyanAccent,
+                          ),
+                          onPressed: _fetchSalesData,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // Sales Period Filter Options
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.filter_list,
+                                  color: AppColors.primaryOrange,
+                                  size: 16,
+                                ),
+                                SizedBox(width: 6),
+                                Text(
+                                  'SALES TIME PERIOD FILTER:',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.primaryOrange,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: _filterOptions.map((option) {
+                                  final isSelected = _selectedFilter == option;
+                                  return Container(
+                                    margin: const EdgeInsets.only(right: 8),
+                                    child: ChoiceChip(
+                                      label: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (option == 'Date Range') ...[
+                                            const Icon(
+                                              Icons.date_range,
+                                              size: 14,
+                                            ),
+                                            const SizedBox(width: 4),
+                                          ],
+                                          Text(
+                                            option == 'Date Range' &&
+                                                    _selectedDateRange != null
+                                                ? '${_formatDate(_selectedDateRange!.start)} - ${_formatDate(_selectedDateRange!.end)}'
+                                                : option,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: isSelected
+                                                  ? Colors.white
+                                                  : (isDark
+                                                        ? AppColors.darkTextMain
+                                                        : AppColors
+                                                              .lightTextMain),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      selected: isSelected,
+                                      selectedColor: AppColors.primaryOrange,
+                                      backgroundColor: isDark
+                                          ? AppColors.darkInput
+                                          : AppColors.lightInput,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(20),
+                                        side: BorderSide(
+                                          color: isSelected
+                                              ? AppColors.primaryOrange
+                                              : (isDark
+                                                    ? AppColors.darkBorder
+                                                    : AppColors.lightBorder),
+                                        ),
+                                      ),
+                                      onSelected: (_) => _selectFilter(option),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+
+                            // KPI Card
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppColors.darkInput
+                                    : AppColors.lightInput,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'TOTAL REVENUE ($_selectedFilter)',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: isDark
+                                          ? AppColors.darkTextSub
+                                          : AppColors.lightTextSub,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _isLoadingKpis
+                                      ? const SizedBox(
+                                          height: 20,
+                                          width: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : Text(
+                                          kpis['revenue']!,
+                                          style: const TextStyle(
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.w900,
+                                            color: AppColors.primaryOrange,
+                                          ),
+                                        ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    kpis['bills']!,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: isDark
+                                          ? AppColors.darkTextSub
+                                          : AppColors.lightTextSub,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+
+                            // Export PDF / Excel CSV Buttons Row
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: _exportPdf,
+                                    icon: const Icon(
+                                      Icons.picture_as_pdf,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Export PDF Report',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.roseDanger,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 12,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: _exportCsv,
+                                    icon: const Icon(
+                                      Icons.table_chart,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Export Excel CSV',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.emeraldSuccess,
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 12,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Sales Transaction History Section
+                            Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppColors.darkInput
+                                    : AppColors.lightInput,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppColors.darkBorder
+                                      : AppColors.lightBorder,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'Sales History ($_selectedFilter)',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isDark
+                                              ? AppColors.darkCard
+                                              : AppColors.lightCard,
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          border: Border.all(
+                                            color: isDark
+                                                ? AppColors.darkBorder
+                                                : AppColors.lightBorder,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          _selectedFilter,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  const Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          'TIME / SHOP',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.darkTextSub,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          'ITEMS SOLD',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.darkTextSub,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          'AMOUNT',
+                                          textAlign: TextAlign.end,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.darkTextSub,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        flex: 2,
+                                        child: Text(
+                                          'PAYMENT',
+                                          textAlign: TextAlign.end,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.darkTextSub,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const Divider(height: 16),
+                                  _isLoadingKpis
+                                      ? const Center(
+                                          child: Padding(
+                                            padding: EdgeInsets.all(20.0),
+                                            child: CircularProgressIndicator(),
+                                          ),
+                                        )
+                                      : _fetchedTransactions.isEmpty
+                                      ? const Center(
+                                          child: Padding(
+                                            padding: EdgeInsets.all(20.0),
+                                            child: Text(
+                                              'No sales found for this period.',
+                                            ),
+                                          ),
+                                        )
+                                      : ListView.separated(
+                                          shrinkWrap: true,
+                                          physics:
+                                              const NeverScrollableScrollPhysics(),
+                                          itemCount:
+                                              _fetchedTransactions.length,
+                                          separatorBuilder: (_, _) => Divider(
+                                            height: 16,
+                                            color: isDark
+                                                ? AppColors.darkBorder
+                                                : AppColors.lightBorder,
+                                          ),
+                                          itemBuilder: (_, index) {
+                                            final tx =
+                                                _fetchedTransactions[index];
+                                            return Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment
+                                                      .spaceBetween,
+                                              children: [
+                                                Expanded(
+                                                  flex: 2,
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                        tx['shop'] as String,
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          color: isDark
+                                                              ? AppColors
+                                                                    .darkTextMain
+                                                              : AppColors
+                                                                    .lightTextMain,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        tx['time'] as String,
+                                                        style: const TextStyle(
+                                                          fontSize: 10,
+                                                          color: AppColors
+                                                              .darkTextSub,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  flex: 2,
+                                                  child: Text(
+                                                    tx['items'] as String,
+                                                    style: const TextStyle(
+                                                      fontSize: 11,
+                                                      color:
+                                                          AppColors.darkTextSub,
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  child: Text(
+                                                    tx['amount'] as String,
+                                                    textAlign: TextAlign.end,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color:
+                                                          tx['color'] as Color,
+                                                    ),
+                                                  ),
+                                                ),
+                                                Expanded(
+                                                  flex: 2,
+                                                  child: Text(
+                                                    tx['payment'] as String,
+                                                    textAlign: TextAlign.end,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color:
+                                                          tx['color'] as Color,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            );
+                                          },
+                                        ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showLogoutModal() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final queuedCount = OfflineSyncService().totalQueuedCount;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildSheetDragHandle(isDark),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.roseDanger.withValues(alpha: 0.14),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.logout_rounded,
+                      color: AppColors.roseDanger,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Confirm Logout',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                queuedCount > 0
+                    ? 'You have $queuedCount unsynced offline record(s). They will stay saved on this device for your account and sync when you sign back in. Log out anyway?'
+                    : 'Are you sure you want to log out of your account? Any unsaved changes will be lost.',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: isDark
+                      ? AppColors.darkTextSub
+                      : AppColors.lightTextSub,
+                ),
+              ),
+              const SizedBox(height: 20),
               Row(
                 children: [
                   Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? AppColors.darkCard
-                            : AppColors.lightCard,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        side: BorderSide(
                           color: isDark
                               ? AppColors.darkBorder
                               : AppColors.lightBorder,
                         ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'TOTAL REVENUE ($_selectedFilter)',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: isDark
-                                  ? AppColors.darkTextSub
-                                  : AppColors.lightTextSub,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _isLoadingKpis
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : Text(
-                                  kpis['revenue']!,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w900,
-                                    color: AppColors.primaryOrange,
-                                  ),
-                                ),
-                          const SizedBox(height: 4),
-                          Text(
-                            kpis['bills']!,
-                            style: TextStyle(
-                              fontSize: 10,
-                              color: isDark
-                                  ? AppColors.darkTextSub
-                                  : AppColors.lightTextSub,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Export PDF / Excel CSV Buttons Row
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: _exportPdf,
-                      icon: const Icon(Icons.picture_as_pdf, size: 16),
-                      label: const Text(
-                        'Export PDF Report',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.roseDanger,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                      child: Text(
+                        'Cancel',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: isDark
+                              ? AppColors.darkTextMain
+                              : AppColors.lightTextMain,
                         ),
                       ),
                     ),
@@ -1291,292 +1844,209 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: _exportCsv,
-                      icon: const Icon(Icons.table_chart, size: 16),
+                      onPressed: () {
+                        Navigator.of(context).popUntil((route) => route.isFirst);
+                        widget.onLogout();
+                      },
+                      icon: const Icon(Icons.logout_rounded, size: 18),
                       label: const Text(
-                        'Export Excel CSV',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
+                        'Log Out',
+                        style: TextStyle(fontWeight: FontWeight.bold),
                       ),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.emeraldSuccess,
+                        backgroundColor: AppColors.roseDanger,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(14),
                         ),
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-              // Sales Transaction History Section
+  Widget _buildMoreMenuCard({
+    required bool isDark,
+    required IconData icon,
+    required Color accentColor,
+    required String title,
+    required String subtitle,
+    String? badgeText,
+    required VoidCallback onTap,
+  }) {
+    final mainText = isDark ? AppColors.darkTextMain : AppColors.lightTextMain;
+    final subText = isDark ? AppColors.darkTextSub : AppColors.lightTextSub;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkCard : AppColors.lightCard,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: accentColor.withValues(alpha: 0.35),
+              width: 1.2,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.05),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
               Container(
-                padding: const EdgeInsets.all(16),
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkCard : AppColors.lightCard,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isDark
-                        ? AppColors.darkBorder
-                        : AppColors.lightBorder,
-                  ),
+                  color: accentColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
                 ),
+                alignment: Alignment.center,
+                child: Icon(icon, color: accentColor, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Sales History ($_selectedFilter)',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppColors.darkInput
-                                : AppColors.lightInput,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isDark
-                                  ? AppColors.darkBorder
-                                  : AppColors.lightBorder,
-                            ),
-                          ),
-                          child: Text(
-                            _selectedFilter,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: mainText,
+                      ),
                     ),
-                    const SizedBox(height: 14),
-                    const Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'TIME / SHOP',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.darkTextSub,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'ITEMS SOLD',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.darkTextSub,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            'AMOUNT',
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.darkTextSub,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 2,
-                          child: Text(
-                            'PAYMENT',
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.darkTextSub,
-                            ),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 12, color: subText),
                     ),
-                    const Divider(height: 16),
-                    _isLoadingKpis
-                        ? const Center(
-                            child: Padding(
-                              padding: EdgeInsets.all(20.0),
-                              child: CircularProgressIndicator(),
-                            ),
-                          )
-                        : _fetchedTransactions.isEmpty
-                        ? const Center(
-                            child: Padding(
-                              padding: EdgeInsets.all(20.0),
-                              child: Text('No sales found for this period.'),
-                            ),
-                          )
-                        : ListView.separated(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: _fetchedTransactions.length,
-                            separatorBuilder: (context, index) => Divider(
-                              height: 16,
-                              color: isDark
-                                  ? AppColors.darkBorder
-                                  : AppColors.lightBorder,
-                            ),
-                            itemBuilder: (context, index) {
-                              final tx = _fetchedTransactions[index];
-                              return Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    flex: 2,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          tx['shop'] as String,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                            color: isDark
-                                                ? AppColors.darkTextMain
-                                                : AppColors.lightTextMain,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          tx['time'] as String,
-                                          style: const TextStyle(
-                                            fontSize: 10,
-                                            color: AppColors.darkTextSub,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 2,
-                                    child: Text(
-                                      tx['items'] as String,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: AppColors.darkTextSub,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    child: Text(
-                                      tx['amount'] as String,
-                                      textAlign: TextAlign.end,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: tx['color'] as Color,
-                                      ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 2,
-                                    child: Text(
-                                      tx['payment'] as String,
-                                      textAlign: TextAlign.end,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: tx['color'] as Color,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              );
-                            },
+                    if (badgeText != null && badgeText.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accentColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          badgeText,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: accentColor,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
-
-              // Logout Button
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    showDialog(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18),
-                        ),
-                        title: const Row(
-                          children: [
-                            Icon(Icons.logout, color: AppColors.roseDanger),
-                            SizedBox(width: 8),
-                            Text(
-                              'Confirm Logout',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                        content: const Text(
-                          'Are you sure you want to log out of your account? Any unsaved changes will be lost.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            child: const Text('Cancel'),
-                          ),
-                          ElevatedButton(
-                            onPressed: () {
-                              Navigator.of(context).popUntil((route) => route.isFirst);
-                              widget.onLogout();
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.roseDanger,
-                              foregroundColor: Colors.white,
-                            ),
-                            child: const Text('Log Out'),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.logout, size: 18),
-                  label: const Text(
-                    'LOG OUT FROM APP',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.roseDanger,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkInput : AppColors.lightInput,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: subText,
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-              const SizedBox(height: 80),
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final subText = isDark ? AppColors.darkTextSub : AppColors.lightTextSub;
+    final kpis = _kpis;
+
+    return Scaffold(
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'More',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 0.2,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Tap a card to open modules, sales reports, or account actions',
+                style: TextStyle(fontSize: 12, color: subText),
+              ),
+              const SizedBox(height: 18),
+
+              // 1. Quick Action Modules Card
+              _buildMoreMenuCard(
+                isDark: isDark,
+                icon: Icons.grid_view_rounded,
+                accentColor: AppColors.primaryOrange,
+                title: 'Quick Action Modules',
+                subtitle: 'Sales reports, targets & appearance',
+                badgeText: 'Reports • Targets • Theme',
+                onTap: _showQuickActionsModal,
+              ),
+              const SizedBox(height: 14),
+
+              // 2. Sales Card
+              _buildMoreMenuCard(
+                isDark: isDark,
+                icon: Icons.bar_chart_rounded,
+                accentColor: AppColors.cyanAccent,
+                title: 'Sales',
+                subtitle: 'Period filter, PDF/CSV export & sales history',
+                badgeText: _isLoadingKpis
+                    ? 'Loading $_selectedFilter sales...'
+                    : '$_selectedFilter • ${kpis['revenue']} • $_completedBills bills',
+                onTap: _showSalesModal,
+              ),
+              const SizedBox(height: 14),
+
+              // 3. Logout Card
+              _buildMoreMenuCard(
+                isDark: isDark,
+                icon: Icons.logout_rounded,
+                accentColor: AppColors.roseDanger,
+                title: 'Logout',
+                subtitle: 'Sign out from your rep account',
+                onTap: _showLogoutModal,
+              ),
             ],
           ),
         ),

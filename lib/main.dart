@@ -26,11 +26,15 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 
   final notification = message.notification;
   final title = notification?.title ?? message.data['title']?.toString();
-  final body = notification?.body ?? message.data['body']?.toString() ?? message.data['message']?.toString();
+  final body =
+      notification?.body ??
+      message.data['body']?.toString() ??
+      message.data['message']?.toString();
 
   if (title != null || body != null) {
     try {
-      final FlutterLocalNotificationsPlugin localNotifications = FlutterLocalNotificationsPlugin();
+      final FlutterLocalNotificationsPlugin localNotifications =
+          FlutterLocalNotificationsPlugin();
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidInit);
       await localNotifications.initialize(initSettings);
@@ -122,8 +126,14 @@ class _DsrRepMobileAppState extends State<DsrRepMobileApp> {
 
   @override
   Widget build(BuildContext context) {
+    final authProvider = context.watch<AuthProvider>();
+    final bool isAuthenticated = _isLoggedIn || authProvider.isLoggedIn;
+    final int providerKey = _showSplash
+        ? 0
+        : (isAuthenticated ? authProvider.sessionRevision : 0);
+
     return MultiProvider(
-      key: ValueKey(context.watch<AuthProvider>().sessionRevision),
+      key: ValueKey(providerKey),
       providers: [
         ChangeNotifierProvider(create: (_) => ShopProvider()),
         ChangeNotifierProvider(create: (_) => ItemProvider()),
@@ -149,7 +159,7 @@ class _DsrRepMobileAppState extends State<DsrRepMobileApp> {
                         _showOnboarding = false;
                       }),
                     )
-                  : (_isLoggedIn
+                  : (isAuthenticated
                         ? MainNavigationShell(
                             isDarkMode: _isDarkMode,
                             onToggleTheme: _toggleTheme,

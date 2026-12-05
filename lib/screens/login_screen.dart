@@ -103,8 +103,8 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final authProvider = context.read<AuthProvider>();
       await authProvider.login(phone, password);
-      TextInput.finishAutofillContext();
       await _saveOrClearCredentials(phone, password);
+      TextInput.finishAutofillContext();
       if (mounted) {
         widget.onLoginSuccess();
       }
@@ -312,7 +312,9 @@ class _LoginScreenState extends State<LoginScreen> {
                             focusNode: _phoneFocusNode,
                             keyboardType: TextInputType.phone,
                             textInputAction: TextInputAction.next,
-                            autofillHints: const [AutofillHints.telephoneNumber],
+                            autofillHints: const [
+                              AutofillHints.telephoneNumber,
+                            ],
                             scrollPadding: const EdgeInsets.only(bottom: 140),
                             onFieldSubmitted: (_) {
                               FocusScope.of(

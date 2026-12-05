@@ -97,9 +97,14 @@ class _DailySettlementHistoryScreenState extends State<DailySettlementHistoryScr
                       final status = item['status']?.toString().toUpperCase() ?? 'PENDING';
                       final totalSales = _parseDouble(item['total_sales_value'] ?? item['total_sales']);
                       final cash = _parseDouble(item['cash_collected'] ?? item['cash']);
+                      final creditCollected = _parseDouble(item['total_credit_collected']);
                       final cheques = _parseDouble(item['cheque_collected'] ?? item['cheques']);
                       final online = _parseDouble(item['online_collected'] ?? item['online']);
                       final credit = _parseDouble(item['credit_issued'] ?? item['credit']);
+                      final depositedToBank = _parseDouble(item['total_cash_deposited_to_bank']);
+                      final remainingCashInHand = item['remaining_cash_in_hand'] != null
+                          ? _parseDouble(item['remaining_cash_in_hand'])
+                          : (cash + creditCollected - depositedToBank).clamp(0.0, double.infinity);
                       final shopsVisited = item['shops_visited_count'] ?? item['shops_visited'] ?? 0;
 
                       return Container(
@@ -133,7 +138,7 @@ class _DailySettlementHistoryScreenState extends State<DailySettlementHistoryScr
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                   decoration: BoxDecoration(
-                                    color: _getStatusColor(status).withOpacity(0.15),
+                                    color: _getStatusColor(status).withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(10),
                                     border: Border.all(color: _getStatusColor(status)),
                                   ),
@@ -161,9 +166,33 @@ class _DailySettlementHistoryScreenState extends State<DailySettlementHistoryScr
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 const Text('Cash Collected:', style: TextStyle(fontSize: 12, color: AppColors.darkTextSub)),
-                                Text('LKR ${cash.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12)),
+                                Text('LKR ${(cash + creditCollected).toStringAsFixed(2)}', style: const TextStyle(fontSize: 12)),
                               ],
                             ),
+                            if (depositedToBank > 0) ...[
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Deposited to Bank:', style: TextStyle(fontSize: 12, color: AppColors.darkTextSub)),
+                                  Text(
+                                    'LKR ${depositedToBank.toStringAsFixed(2)}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.amberWarning),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text('Cash Handed to Vault:', style: TextStyle(fontSize: 12, color: AppColors.darkTextSub)),
+                                  Text(
+                                    'LKR ${remainingCashInHand.toStringAsFixed(2)}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.emeraldSuccess),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 4),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
