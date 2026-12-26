@@ -2,9 +2,9 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../services/location_service.dart';
 import '../theme/app_theme.dart';
 
 class _PlaceSearchResult {
@@ -196,35 +196,70 @@ class _ShopMapPickerScreenState extends State<ShopMapPickerScreen> {
   }
 
   Future<void> _locate() async {
+    if (_locating) return;
     setState(() => _locating = true);
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        throw Exception('Turn on location services and try again.');
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        throw Exception(
-          'Location permission is needed to find your position. You can also tap the map.',
-        );
-      }
-      final position = await Geolocator.getCurrentPosition(
-        timeLimit: const Duration(seconds: 15),
+      final result = await LocationService().fetchAccuratePosition(
+        requestPermission: true,
+        targetAccuracyMeters: 20.0,
+        maxWait: const Duration(seconds: 12),
+        onProgress: (pos) {
+          if (!mounted) return;
+          final liveLatLng = LatLng(pos.latitude, pos.longitude);
+          final acc = pos.accuracy > 0 ? ' (±${pos.accuracy.round()}m)' : '';
+          setState(() {
+            _selected = liveLatLng;
+            _selectedPlaceLabel = 'Refining GPS$acc...';
+          });
+          _controller.move(liveLatLng, 16.5);
+        },
       );
       if (!mounted) return;
+      final finalLatLng = LatLng(
+        result.position.latitude,
+        result.position.longitude,
+      );
+      final accStr = result.accuracyMeters > 0
+          ? ' (±${result.accuracyMeters.round()}m)'
+          : '';
       setState(() {
-        _selected = LatLng(position.latitude, position.longitude);
-        _selectedPlaceLabel = 'Current GPS Location';
+        _selected = finalLatLng;
+        _selectedPlaceLabel = result.fromCache
+            ? 'Last Known GPS$accStr — tap map to fine-tune'
+            : (result.isLowAccuracy
+                  ? 'GPS Signal Weak$accStr — tap map to fine-tune'
+                  : 'Current GPS Location$accStr');
       });
-      _controller.move(_selected, 16);
+      _controller.move(finalLatLng, 17);
+
+      if (result.fromCache) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'GPS signal is weak indoors. Centered on last known location$accStr — tap the map to adjust the exact shop pin.',
+            ),
+            backgroundColor: AppColors.amberWarning,
+          ),
+        );
+      } else if (result.permissionReduced) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Android returned approximate location$accStr. Tap the map to fine-tune the exact shop pin.',
+            ),
+            backgroundColor: AppColors.amberWarning,
+          ),
+        );
+      }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.toString())));
+        final message = error.toString().replaceFirst('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(message),
+            backgroundColor: AppColors.roseDanger,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _locating = false);
@@ -289,6 +324,7 @@ class _ShopMapPickerScreenState extends State<ShopMapPickerScreen> {
                           point: _selected,
                           width: 48,
                           height: 48,
+                          alignment: Alignment.topCenter,
                           child: const Icon(
                             Icons.location_pin,
                             color: Colors.deepOrange,

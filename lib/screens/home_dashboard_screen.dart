@@ -26,6 +26,7 @@ class HomeDashboardScreen extends StatefulWidget {
   final bool isDarkMode;
   final VoidCallback onToggleTheme;
   final Function(int) onNavigateTab;
+  final VoidCallback? onOpenCredits;
 
   const HomeDashboardScreen({
     super.key,
@@ -33,6 +34,7 @@ class HomeDashboardScreen extends StatefulWidget {
     required this.isDarkMode,
     required this.onToggleTheme,
     required this.onNavigateTab,
+    this.onOpenCredits,
   });
 
   @override
@@ -134,6 +136,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
         forceRefresh
             ? shopProvider.getTodayVisitedShops()
             : shopProvider.loadTodayVisitedShopsIfNeeded(),
+        forceRefresh
+            ? shopProvider.getCreditShops()
+            : shopProvider.loadCreditShopsIfNeeded(),
         forceRefresh
             ? itemProvider.getRepStocks(repId)
             : itemProvider.loadRepStocksIfNeeded(repId),
@@ -338,6 +343,20 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 12),
+                    _buildCreditSummaryCard(
+                      isDark: isDark,
+                      creditShopsCount: shopProvider.creditShops.length,
+                      totalCreditOutstanding:
+                          shopProvider.totalCreditOutstanding,
+                      onTap: () {
+                        if (widget.onOpenCredits != null) {
+                          widget.onOpenCredits!();
+                        } else {
+                          widget.onNavigateTab(2);
+                        }
+                      },
                     ),
                     const SizedBox(height: 20),
                     // 4. Handheld Stock Balance Header
@@ -1269,6 +1288,139 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCreditSummaryCard({
+    required bool isDark,
+    required int creditShopsCount,
+    required double totalCreditOutstanding,
+    required VoidCallback onTap,
+  }) {
+    final hasDue = totalCreditOutstanding > 0.009 || creditShopsCount > 0;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: hasDue
+                  ? const [Color(0xFF7C3AED), Color(0xFF4C1D95)]
+                  : (isDark
+                        ? const [Color(0xFF1E293B), Color(0xFF0F172A)]
+                        : const [Color(0xFFF3E8FF), Color(0xFFEDE9FE)]),
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: hasDue
+                  ? AppColors.purpleAccent.withValues(alpha: 0.45)
+                  : (isDark
+                        ? AppColors.darkBorder
+                        : AppColors.purpleAccent.withValues(alpha: 0.25)),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.purpleAccent.withValues(
+                  alpha: hasDue ? 0.25 : 0.08,
+                ),
+                blurRadius: 12,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: hasDue
+                      ? Colors.white.withValues(alpha: 0.16)
+                      : AppColors.purpleAccent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: hasDue ? Colors.white : AppColors.purpleAccent,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          'Shop Credits',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: hasDue
+                                ? Colors.white
+                                : (isDark
+                                      ? AppColors.darkTextMain
+                                      : AppColors.lightTextMain),
+                          ),
+                        ),
+                        if (creditShopsCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.22),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '$creditShopsCount ${creditShopsCount == 1 ? 'shop' : 'shops'}',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      hasDue
+                          ? 'Outstanding: LKR ${totalCreditOutstanding.toStringAsFixed(2)}'
+                          : 'View credit shops, invoices & collections',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: hasDue ? FontWeight.w700 : FontWeight.w500,
+                        color: hasDue
+                            ? Colors.white.withValues(alpha: 0.92)
+                            : (isDark
+                                  ? AppColors.darkTextSub
+                                  : AppColors.lightTextSub),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 16,
+                color: hasDue
+                    ? Colors.white.withValues(alpha: 0.9)
+                    : AppColors.purpleAccent,
               ),
             ],
           ),

@@ -142,7 +142,15 @@ class _MainNavigationShellState extends State<MainNavigationShell>
   }
 
   int _currentIndex = 0;
+  int _shopsHubTabIndex = 0;
   Outlet? _selectedInvoiceOutlet;
+
+  void _openCreditsSection() {
+    setState(() {
+      _shopsHubTabIndex = 2;
+      _currentIndex = 2;
+    });
+  }
 
   final DsrRepProfile _repProfile = DsrRepProfile(
     repCode: 'DSR-701',
@@ -163,7 +171,11 @@ class _MainNavigationShellState extends State<MainNavigationShell>
           profile: _repProfile,
           isDarkMode: widget.isDarkMode,
           onToggleTheme: widget.onToggleTheme,
-          onNavigateTab: (idx) => setState(() => _currentIndex = idx),
+          onNavigateTab: (idx) => setState(() {
+            if (idx == 2) _shopsHubTabIndex = 0;
+            _currentIndex = idx;
+          }),
+          onOpenCredits: _openCreditsSection,
         );
         break;
       case 1:
@@ -173,6 +185,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
         currentBody = ShopsHubScreen(
           isDarkMode: widget.isDarkMode,
           onToggleTheme: widget.onToggleTheme,
+          initialTabIndex: _shopsHubTabIndex,
           onSelectOutletForInvoice: (outlet) {
             setState(() {
               _selectedInvoiceOutlet = outlet;
@@ -202,6 +215,7 @@ class _MainNavigationShellState extends State<MainNavigationShell>
           isDarkMode: widget.isDarkMode,
           onToggleTheme: widget.onToggleTheme,
           onLogout: widget.onLogout,
+          onOpenCredits: _openCreditsSection,
         );
         break;
       case 5:
@@ -258,7 +272,43 @@ class _MainNavigationShellState extends State<MainNavigationShell>
               'Stock Requisition',
               Icons.inventory_2_outlined,
             ),
-            _buildDrawerTile(2, 'Shops & Credits', Icons.storefront_outlined),
+            _buildDrawerTile(2, 'Shops Hub', Icons.storefront_outlined),
+            Consumer<ShopProvider>(
+              builder: (context, shopProvider, _) {
+                final creditCount = shopProvider.creditShops.length;
+                return ListTile(
+                  leading: const Icon(
+                    Icons.account_balance_wallet_outlined,
+                    color: AppColors.purpleAccent,
+                  ),
+                  title: const Text('Shop Credits'),
+                  trailing: creditCount > 0
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.roseDanger,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '$creditCount',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        )
+                      : null,
+                  onTap: () {
+                    Navigator.pop(context);
+                    _openCreditsSection();
+                  },
+                );
+              },
+            ),
             _buildDrawerTile(3, 'End of Day Trip', Icons.shield_outlined),
             _buildDrawerTile(4, 'Settings & Profile', Icons.settings_outlined),
             ListTile(

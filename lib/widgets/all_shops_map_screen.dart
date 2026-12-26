@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 
 import '../models/shop_model.dart';
 import '../provider/shop_provider.dart';
+import '../screens/invoice_creation_screen.dart';
+import '../services/location_service.dart';
 import '../theme/app_theme.dart';
 import 'shop_details_bottom_sheet.dart';
 
@@ -61,20 +62,24 @@ class _AllShopsMapScreenState extends State<AllShopsMapScreen> {
 
   Future<void> _loadCurrentLocationSilent() async {
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) return;
-      final permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.medium,
-        timeLimit: const Duration(seconds: 8),
+      final result = await LocationService().fetchAccuratePosition(
+        requestPermission: false,
+        targetAccuracyMeters: 25.0,
+        maxWait: const Duration(seconds: 8),
+        onProgress: (pos) {
+          if (mounted) {
+            setState(() {
+              _currentLocation = LatLng(pos.latitude, pos.longitude);
+            });
+          }
+        },
       );
       if (mounted) {
         setState(() {
-          _currentLocation = LatLng(pos.latitude, pos.longitude);
+          _currentLocation = LatLng(
+            result.position.latitude,
+            result.position.longitude,
+          );
         });
       }
     } catch (_) {}
@@ -84,50 +89,40 @@ class _AllShopsMapScreenState extends State<AllShopsMapScreen> {
     if (_locating) return;
     setState(() => _locating = true);
     try {
-      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        if (mounted) {
+      final result = await LocationService().fetchAccuratePosition(
+        requestPermission: true,
+        targetAccuracyMeters: 20.0,
+        maxWait: const Duration(seconds: 12),
+        onProgress: (pos) {
+          if (!mounted) return;
+          final liveLatLng = LatLng(pos.latitude, pos.longitude);
+          setState(() => _currentLocation = liveLatLng);
+          _mapController.move(liveLatLng, 15.5);
+        },
+      );
+      final latLng = LatLng(
+        result.position.latitude,
+        result.position.longitude,
+      );
+      if (mounted) {
+        setState(() => _currentLocation = latLng);
+        _mapController.move(latLng, 16.0);
+        if (result.fromCache) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Please enable GPS / Location services.'),
+            SnackBar(
+              content: Text(
+                'Weak GPS signal — showing last known location (±${result.accuracyMeters.round()}m).',
+              ),
               backgroundColor: AppColors.amberWarning,
             ),
           );
         }
-        return;
       }
-
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Location permission is required to show your position.'),
-              backgroundColor: AppColors.roseDanger,
-            ),
-          );
-        }
-        return;
-      }
-
-      final pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-        timeLimit: const Duration(seconds: 10),
-      );
-      final latLng = LatLng(pos.latitude, pos.longitude);
-      if (mounted) {
-        setState(() => _currentLocation = latLng);
-        _mapController.move(latLng, 15.0);
-      }
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not fetch current GPS location.'),
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
             backgroundColor: AppColors.roseDanger,
           ),
         );
@@ -619,7 +614,7 @@ class _AllShopsMapScreenState extends State<AllShopsMapScreen> {
               // Right-side Map Controls (My Location & Fit All)
               Positioned(
                 right: 12,
-                bottom: activeSelected != null ? 210 : 24,
+                bottom: activeSelected != null ? 260 : 24,
                 child: Column(
                   children: [
                     FloatingActionButton.small(
@@ -845,6 +840,44 @@ class _AllShopsMapScreenState extends State<AllShopsMapScreen> {
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              onPressed: () {
+                                final shop = activeSelected!;
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => InvoiceCreationScreen(
+                                      initialShop: shop,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.point_of_sale_rounded,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                'Go to POS Terminal',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primaryOrange,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),

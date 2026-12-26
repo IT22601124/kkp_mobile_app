@@ -13,6 +13,7 @@ class ShopProvider extends ChangeNotifier {
   bool isLoadingCreditLimitRequests = false;
   bool lastOperationQueuedOffline = false;
   String? routeErrorMessage;
+  String? lastCreditError;
   final DioClient _dioClient = DioClient();
   List<ShopModel> listShops = [];
   List<ShopModel> todayVisitedShops = [];
@@ -21,6 +22,7 @@ class ShopProvider extends ChangeNotifier {
   List<CreditLimitRequestModel> creditLimitRequests = [];
   bool _hasLoadedRouteShops = false;
   bool _hasLoadedTodayVisitedShops = false;
+  bool _hasLoadedCreditShops = false;
   String? _visitedShopsDate;
 
   ShopProvider() {
@@ -31,13 +33,25 @@ class ShopProvider extends ChangeNotifier {
       getMyShops();
       getRoutes();
       getTodayVisitedShops();
+      getCreditShops();
       getCreditLimitRequests();
     };
   }
 
   bool get hasLoadedRouteShops => _hasLoadedRouteShops;
+  bool get hasLoadedCreditShops => _hasLoadedCreditShops;
   bool get hasLoadedTodayVisitedShops =>
       _hasLoadedTodayVisitedShops && _visitedShopsDate == _todayKey;
+
+  double get totalCreditOutstanding =>
+      creditShops.fold(0.0, (sum, s) => sum + s.currentCreditBalance);
+
+  Future<List<ShopModel>> loadCreditShopsIfNeeded() {
+    if (_hasLoadedCreditShops) {
+      return Future.value(creditShops);
+    }
+    return getCreditShops();
+  }
 
   String get _todayKey {
     final now = DateTime.now();
@@ -425,6 +439,7 @@ class ShopProvider extends ChangeNotifier {
         creditShops = shopsJson
             .map((json) => ShopModel.fromJson(Map<String, dynamic>.from(json)))
             .toList();
+        _hasLoadedCreditShops = true;
         OfflineSyncService().markOnline();
         await OfflineSyncService().saveCache('shops_credit', shopsJson);
 
@@ -444,6 +459,7 @@ class ShopProvider extends ChangeNotifier {
                 (json) => ShopModel.fromJson(Map<String, dynamic>.from(json)),
               )
               .toList();
+          _hasLoadedCreditShops = true;
           notifyListeners();
           return creditShops;
         }
@@ -463,6 +479,7 @@ class ShopProvider extends ChangeNotifier {
   }) async {
     isLoading = true;
     lastOperationQueuedOffline = false;
+    lastCreditError = null;
     notifyListeners();
     final requestKey = OfflineSyncService.generateUuidV4();
     try {
@@ -473,11 +490,31 @@ class ShopProvider extends ChangeNotifier {
 
       if (response.statusCode == 200) {
         OfflineSyncService().markOnline();
-        await getCreditShops();
+        // Immediately reflect returned shop balance in listShops before full refresh
+        final rawData = response.data is Map && response.data['data'] is Map
+            ? Map<String, dynamic>.from(response.data['data'] as Map)
+            : null;
+        if (rawData != null) {
+          final updated = ShopModel.fromJson(rawData);
+          final listIdx = listShops.indexWhere((s) => s.id == shopId);
+          if (listIdx != -1) {
+            listShops[listIdx] = updated;
+          }
+          final visitedIdx =
+              todayVisitedShops.indexWhere((s) => s.id == shopId);
+          if (visitedIdx != -1) {
+            todayVisitedShops[visitedIdx] = updated;
+          }
+        }
+        await Future.wait([
+          getCreditShops(),
+          getShopsByRoute().catchError((_) => listShops),
+        ]);
         return true;
       }
+      lastCreditError = 'Failed to record credit settlement.';
       return false;
-    } catch (e) {
+    } on DioException catch (e) {
       if (OfflineSyncService.isNetworkError(e)) {
         await OfflineSyncService().enqueue(
           id: requestKey,
@@ -490,7 +527,7 @@ class ShopProvider extends ChangeNotifier {
             'request_key': requestKey,
           },
         );
-        // Optimistically update local credit shop balance
+        // Optimistically update local credit shop & route shop balances
         final idx = creditShops.indexWhere((s) => s.id == shopId);
         if (idx != -1) {
           final existing = creditShops[idx];
@@ -501,26 +538,50 @@ class ShopProvider extends ChangeNotifier {
           if (updatedDue <= 0.009) {
             creditShops.removeAt(idx);
           } else {
-            creditShops[idx] = ShopModel(
-              id: existing.id,
-              routeId: existing.routeId,
-              shopCode: existing.shopCode,
-              shopName: existing.shopName,
-              ownerName: existing.ownerName,
-              phone: existing.phone,
-              address: existing.address,
-              latitude: existing.latitude,
-              longitude: existing.longitude,
-              creditLimit: existing.creditLimit,
+            creditShops[idx] = existing.copyWith(
               currentCreditBalance: updatedDue,
-              status: existing.status,
+              pendingCreditCollected:
+                  existing.pendingCreditCollected + amount,
             );
           }
+        }
+        final listIdx = listShops.indexWhere((s) => s.id == shopId);
+        if (listIdx != -1) {
+          final existing = listShops[listIdx];
+          final updatedDue = (existing.currentCreditBalance - amount).clamp(
+            0.0,
+            double.infinity,
+          );
+          listShops[listIdx] = existing.copyWith(
+            currentCreditBalance: updatedDue,
+            pendingCreditCollected: existing.pendingCreditCollected + amount,
+          );
         }
         lastOperationQueuedOffline = true;
         notifyListeners();
         return true;
       }
+      final resData = e.response?.data;
+      if (resData is Map) {
+        final errors = resData['errors'];
+        if (errors is Map && errors.isNotEmpty) {
+          final first = errors.values.first;
+          if (first is List && first.isNotEmpty) {
+            lastCreditError = first.first.toString();
+          } else if (first != null) {
+            lastCreditError = first.toString();
+          }
+        }
+        lastCreditError ??=
+            resData['message']?.toString() ??
+            'Failed to record credit settlement.';
+      } else {
+        lastCreditError = 'Failed to record credit settlement.';
+      }
+      debugPrint('Settle credit error: $e');
+      return false;
+    } catch (e) {
+      lastCreditError = 'Failed to record credit settlement.';
       debugPrint('Settle credit error: $e');
       return false;
     } finally {

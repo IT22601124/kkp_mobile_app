@@ -32,7 +32,6 @@ class _SplashScreenState extends State<SplashScreen> {
     });
 
     final authProvider = context.read<AuthProvider>();
-    final startTime = DateTime.now();
     bool isLoggedIn = false;
 
     try {
@@ -50,16 +49,22 @@ class _SplashScreenState extends State<SplashScreen> {
             : 'Server online! Please login...';
       });
     } catch (e) {
+      // If server is unreachable at launch, allow an already-logged-in rep to
+      // enter offline mode using their cached session and local data.
+      final restoredOffline = await authProvider.restoreOfflineSession();
       if (!mounted) return;
-      setState(() {
-        _hasConnectionError = true;
-        _statusMessage = 'Connection Problem: Unable to reach server';
-      });
-    }
-
-    final elapsed = DateTime.now().difference(startTime).inMilliseconds;
-    if (elapsed < 2500) {
-      await Future.delayed(Duration(milliseconds: 2500 - elapsed));
+      if (restoredOffline) {
+        isLoggedIn = true;
+        setState(() {
+          _hasConnectionError = false;
+          _statusMessage = 'Offline mode — loading cached workspace...';
+        });
+      } else {
+        setState(() {
+          _hasConnectionError = true;
+          _statusMessage = 'Connection Problem: Unable to reach server';
+        });
+      }
     }
 
     if (mounted) {

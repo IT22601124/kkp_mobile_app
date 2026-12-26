@@ -12,6 +12,8 @@ import '../widgets/app_snack_bar.dart';
 import 'daily_settlement_history_screen.dart';
 import '../widgets/other_screen header.dart';
 
+enum _CashTransferSheetOutcome { transferred, skipped, cancelled }
+
 class EndOfDayScreen extends StatefulWidget {
   final VoidCallback onEndTripSuccess;
 
@@ -113,9 +115,10 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     }
   }
 
-  Future<void> _showTransferCashToBankModal({
+  Future<_CashTransferSheetOutcome> _showTransferCashToBankModal({
     required double remainingCashInHand,
     required String dateStr,
+    bool isBeforeSettlementSubmit = false,
   }) async {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bankProvider = context.read<BankAccountProvider>();
@@ -126,7 +129,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
       await bankProvider.getBankAccounts(branchId: branchId);
     }
 
-    if (!mounted) return;
+    if (!mounted) return _CashTransferSheetOutcome.cancelled;
 
     final accounts = bankProvider.listBankAccounts;
     BankAccountModel? selectedAccount =
@@ -146,7 +149,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
 
     final picker = ImagePicker();
 
-    await showModalBottomSheet<void>(
+    final result = await showModalBottomSheet<_CashTransferSheetOutcome>(
       context: context,
       isScrollControlled: true,
       backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
@@ -241,7 +244,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                 );
 
                 if (ctx.mounted) {
-                  Navigator.pop(ctx);
+                  Navigator.pop(ctx, _CashTransferSheetOutcome.transferred);
                 }
                 if (mounted) {
                   AppSnackBar.showSuccess(
@@ -303,7 +306,9 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Record cash deposited before submitting settlement',
+                                  isBeforeSettlementSubmit
+                                      ? 'Reminder: Record any bank cash deposit before submitting, or skip'
+                                      : 'Record cash deposited before submitting settlement',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: subText,
@@ -316,11 +321,53 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                             icon: const Icon(Icons.close_rounded),
                             onPressed: isSubmitting
                                 ? null
-                                : () => Navigator.pop(ctx),
+                                : () => Navigator.pop(
+                                    ctx,
+                                    _CashTransferSheetOutcome.cancelled,
+                                  ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+
+                      if (isBeforeSettlementSubmit) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: AppColors.amberWarning.withValues(
+                              alpha: 0.12,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppColors.amberWarning.withValues(
+                                alpha: 0.4,
+                              ),
+                            ),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 17,
+                                color: AppColors.amberWarning,
+                              ),
+                              SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Did you deposit cash in hand to the bank today? Record it below or tap Skip to submit with remaining cash in hand.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.amberWarning,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
 
                       // Available Cash in Hand Banner
                       Container(
@@ -778,7 +825,9 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                           label: Text(
                             isSubmitting
                                 ? 'Transferring...'
-                                : 'Confirm Transfer to Bank',
+                                : (isBeforeSettlementSubmit
+                                      ? 'Transfer & Continue to Submit'
+                                      : 'Confirm Transfer to Bank'),
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.bold,
@@ -786,6 +835,36 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                           ),
                         ),
                       ),
+                      if (isBeforeSettlementSubmit) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: isSubmitting
+                                ? null
+                                : () => Navigator.pop(
+                                    ctx,
+                                    _CashTransferSheetOutcome.skipped,
+                                  ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: mainText,
+                              side: BorderSide(color: borderColor),
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.skip_next_rounded, size: 19),
+                            label: const Text(
+                              'Skip & Submit Settlement',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -796,9 +875,124 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
       },
     );
 
-    amountController.dispose();
-    refController.dispose();
-    notesController.dispose();
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      amountController.dispose();
+      refController.dispose();
+      notesController.dispose();
+    });
+
+    return result ?? _CashTransferSheetOutcome.cancelled;
+  }
+
+  double _computeDepositedToBank(Map<String, dynamic> data) {
+    if (data['total_cash_deposited_to_bank'] != null) {
+      return _parseDouble(data['total_cash_deposited_to_bank']);
+    }
+    final deposits = ((data['bank_deposits'] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e));
+    return deposits
+        .where((d) => d['status']?.toString().toUpperCase() != 'REJECTED')
+        .fold<double>(0.0, (sum, d) => sum + _parseDouble(d['amount']));
+  }
+
+  double _computeRemainingCashInHand(Map<String, dynamic> data) {
+    if (data['remaining_cash_in_hand'] != null) {
+      return _parseDouble(data['remaining_cash_in_hand']);
+    }
+    final totalCash =
+        _parseDouble(data['total_cash_collected']) +
+        _parseDouble(data['total_credit_collected']);
+    return (totalCash - _computeDepositedToBank(data)).clamp(
+      0.0,
+      double.infinity,
+    );
+  }
+
+  Future<void> _handleSubmitSettlementPressed() async {
+    if (_isLoading || _settlementData == null) return;
+    final rawStatus = _settlementData?['status']?.toString().toUpperCase();
+    if (rawStatus == 'APPROVED') return;
+
+    final remainingCash = _computeRemainingCashInHand(_settlementData!);
+    final dateStr =
+        _settlementData?['date']?.toString() ??
+        DateTime.now().toString().split(' ').first;
+
+    if (remainingCash > 0) {
+      final outcome = await _showTransferCashToBankModal(
+        remainingCashInHand: remainingCash,
+        dateStr: dateStr,
+        isBeforeSettlementSubmit: true,
+      );
+      if (!mounted || outcome == _CashTransferSheetOutcome.cancelled) {
+        return;
+      }
+    }
+
+    if (!mounted || _settlementData == null) return;
+    await _showSubmitSettlementConfirmDialog();
+  }
+
+  Future<void> _showSubmitSettlementConfirmDialog() async {
+    final data = _settlementData;
+    if (data == null || !mounted) return;
+
+    final dateStr =
+        data['date']?.toString() ?? DateTime.now().toString().split(' ').first;
+    final shopsVisited = (data['shops_visited_count'] as int?) ?? 0;
+    final totalSalesValue = _parseDouble(data['total_sales_value']);
+    final cashCollected = _parseDouble(data['total_cash_collected']);
+    final chequesCollected = _parseDouble(data['total_cheques_collected']);
+    final onlineCollected = _parseDouble(data['total_online_collected']);
+    final creditIssued = _parseDouble(data['total_credit_issued']);
+    final endingCredit = _parseDouble(data['ending_shop_credit']);
+    final itemsMatrix = (data['items_matrix'] as List?) ?? [];
+    final depositedToBank = _computeDepositedToBank(data);
+    final remainingCashInHand = _computeRemainingCashInHand(data);
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Submit Settlement Sheet'),
+        content: Text(
+          'Submit settlement sheet for $dateStr?\n\n'
+          '• Total Sales: LKR ${totalSalesValue.toStringAsFixed(2)}\n'
+          '• Cash Deposited to Bank: LKR ${depositedToBank.toStringAsFixed(2)}\n'
+          '• Remaining Cash in Hand: LKR ${remainingCashInHand.toStringAsFixed(2)}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryOrange,
+            ),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _submitDailySettlementSheet(
+                totalSalesValue,
+                cashCollected,
+                chequesCollected,
+                onlineCollected,
+                creditIssued,
+                endingCredit,
+                shopsVisited,
+                dateStr,
+                itemsMatrix,
+              );
+            },
+            child: const Text(
+              'Confirm & Submit',
+              style: TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _confirmRemoveDeposit(Map<String, dynamic> deposit) async {
@@ -863,8 +1057,6 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
 
     final dateStr =
         _settlementData?['date'] ?? DateTime.now().toString().split(' ').first;
-    final int shopsVisited =
-        (_settlementData?['shops_visited_count'] as int?) ?? 0;
     final double totalSalesValue = _parseDouble(
       _settlementData?['total_sales_value'],
     );
@@ -1605,52 +1797,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                 child: ElevatedButton.icon(
                   onPressed: _isLoading || _settlementData == null || isApproved
                       ? null
-                      : () {
-                          showDialog(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(18),
-                              ),
-                              title: const Text('Submit Settlement Sheet'),
-                              content: Text(
-                                'Submit settlement sheet for $dateStr?\n\n'
-                                '• Total Sales: LKR ${totalSalesValue.toStringAsFixed(2)}\n'
-                                '• Cash Deposited to Bank: LKR ${depositedToBank.toStringAsFixed(2)}\n'
-                                '• Remaining Cash in Hand: LKR ${remainingCashInHand.toStringAsFixed(2)}',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(ctx),
-                                  child: const Text('Cancel'),
-                                ),
-                                ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.primaryOrange,
-                                  ),
-                                  onPressed: () async {
-                                    Navigator.pop(ctx);
-                                    await _submitDailySettlementSheet(
-                                      totalSalesValue,
-                                      cashCollected,
-                                      chequesCollected,
-                                      onlineCollected,
-                                      creditIssued,
-                                      endingCredit,
-                                      shopsVisited,
-                                      dateStr,
-                                      itemsMatrix,
-                                    );
-                                  },
-                                  child: const Text(
-                                    'Confirm & Submit',
-                                    style: TextStyle(color: Colors.white),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
+                      : _handleSubmitSettlementPressed,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primaryOrange,
                     padding: const EdgeInsets.symmetric(vertical: 14),

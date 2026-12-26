@@ -346,14 +346,18 @@ void showShopDetailsBottomSheet(BuildContext context, ShopModel initialShop) {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  shop.currentCreditBalance > 0
-                                      ? 'Credit balance due'
-                                      : 'No pending due',
+                                  shop.hasPendingSettlementCredit
+                                      ? 'Includes pending sheet activity'
+                                      : (shop.currentCreditBalance > 0
+                                            ? 'Credit balance due'
+                                            : 'No pending due'),
                                   style: TextStyle(
                                     fontSize: 10,
-                                    color: isDark
-                                        ? AppColors.darkTextSub
-                                        : AppColors.lightTextSub,
+                                    color: shop.hasPendingSettlementCredit
+                                        ? AppColors.amberWarning
+                                        : (isDark
+                                              ? AppColors.darkTextSub
+                                              : AppColors.lightTextSub),
                                   ),
                                 ),
                               ],

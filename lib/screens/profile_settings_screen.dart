@@ -11,12 +11,15 @@ import 'package:kkp_rep_mobile_app/resources/api_routes.dart';
 import 'package:kkp_rep_mobile_app/services/offline_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_snack_bar.dart';
+import '../widgets/credit_limit_request_sheet.dart';
+import 'payment_collection_screen.dart';
 
 class ProfileSettingsScreen extends StatefulWidget {
   final DsrRepProfile profile;
   final VoidCallback onToggleTheme;
   final bool isDarkMode;
   final VoidCallback onLogout;
+  final VoidCallback? onOpenCredits;
 
   const ProfileSettingsScreen({
     super.key,
@@ -24,6 +27,7 @@ class ProfileSettingsScreen extends StatefulWidget {
     required this.onToggleTheme,
     required this.isDarkMode,
     required this.onLogout,
+    this.onOpenCredits,
   });
 
   @override
@@ -73,6 +77,11 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
         Map<String, dynamic>? goalsMap;
         if (body['goals'] is Map) {
           goalsMap = Map<String, dynamic>.from(body['goals'] as Map);
+          if (goalsMap['item_breakdown'] == null && body['data'] is Map) {
+            final dataMap = body['data'] as Map;
+            goalsMap['item_breakdown'] =
+                dataMap['item_lines'] ?? dataMap['itemLines'] ?? const [];
+          }
         } else if (body['data'] is Map) {
           final data = Map<String, dynamic>.from(body['data'] as Map);
           final targetAmt = _parseDouble(
@@ -108,6 +117,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             'route_shops_count': 0,
             'visited_shops_today': 0,
             'category_breakdown': const [],
+            'item_breakdown':
+                data['item_lines'] ?? data['itemLines'] ?? const [],
           };
         }
 
@@ -491,6 +502,33 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             .toList()
                       : <Map<String, dynamic>>[];
 
+                  final rawItemBreakdown =
+                      goals?['item_breakdown'] ??
+                      goals?['item_lines'] ??
+                      goals?['itemLines'];
+                  final itemTargets = rawItemBreakdown is List
+                      ? rawItemBreakdown
+                            .whereType<Map>()
+                            .map((e) => Map<String, dynamic>.from(e))
+                            .toList()
+                      : <Map<String, dynamic>>[];
+
+                  final metItemsCount = itemTargets.where((it) {
+                    final tQty = _parseInt(it['target_qty'] ?? it['targetQty']);
+                    final aQty = _parseInt(
+                      it['achieved_qty'] ?? it['achievedQty'],
+                    );
+                    final tAmt = _parseDouble(
+                      it['target_amount'] ?? it['targetAmount'],
+                    );
+                    final aAmt = _parseDouble(
+                      it['achieved_amount'] ?? it['achievedAmount'],
+                    );
+                    if (tQty > 0) return aQty >= tQty;
+                    if (tAmt > 0) return aAmt >= tAmt;
+                    return false;
+                  }).length;
+
                   final remainingMonthly = (monthlyTarget - monthlyAchieved)
                       .clamp(0.0, double.infinity);
 
@@ -634,6 +672,62 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             const SizedBox(height: 12),
                           ],
 
+                          // Item-Wise Targets Breakdown (per assigned item)
+                          if (itemTargets.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.inventory_2_outlined,
+                                      size: 16,
+                                      color: AppColors.primaryOrange,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Item-Wise Targets (${itemTargets.length})',
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.primaryOrange,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.emeraldSuccess.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '$metItemsCount / ${itemTargets.length} Met',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.emeraldSuccess,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ...itemTargets.map(
+                              (item) => Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: _buildItemTargetCard(item, isDark),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                          ],
+
                           if (routeShops > 0) ...[
                             _buildTargetProgressItem(
                               'Today Route Shop Coverage',
@@ -742,6 +836,176 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildItemTargetCard(Map<String, dynamic> item, bool isDark) {
+    final itemName =
+        (item['item_name'] ?? item['itemName'] ?? 'Item').toString();
+    final itemCode = (item['item_code'] ?? item['itemCode'] ?? '').toString();
+    final targetQty = _parseInt(item['target_qty'] ?? item['targetQty']);
+    final achievedQty = _parseInt(item['achieved_qty'] ?? item['achievedQty']);
+    final targetAmt = _parseDouble(
+      item['target_amount'] ?? item['targetAmount'],
+    );
+    final achievedAmt = _parseDouble(
+      item['achieved_amount'] ?? item['achievedAmount'],
+    );
+
+    final double pct = item['achievement_percentage'] != null ||
+            item['achievementPercentage'] != null
+        ? _parseDouble(
+            item['achievement_percentage'] ?? item['achievementPercentage'],
+          )
+        : (targetQty > 0
+              ? (achievedQty / targetQty) * 100
+              : (targetAmt > 0 ? (achievedAmt / targetAmt) * 100 : 0.0));
+
+    final double ratio = targetQty > 0
+        ? (achievedQty / targetQty).clamp(0.0, 1.0)
+        : (targetAmt > 0 ? (achievedAmt / targetAmt).clamp(0.0, 1.0) : 0.0);
+
+    final bool isMet = pct >= 100;
+    final Color statusColor = isMet
+        ? AppColors.emeraldSuccess
+        : (pct >= 60 ? AppColors.cyanAccent : AppColors.primaryOrange);
+
+    final int remainingQty = (targetQty - achievedQty).clamp(0, 1000000000);
+    final subText = isDark ? AppColors.darkTextSub : AppColors.lightTextSub;
+    final mainText = isDark ? AppColors.darkTextMain : AppColors.lightTextMain;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkInput : AppColors.lightInput,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: statusColor.withValues(alpha: 0.38)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      itemName,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                        color: mainText,
+                      ),
+                    ),
+                    if (itemCode.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        itemCode,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: subText,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isMet) ...[
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 12,
+                        color: statusColor,
+                      ),
+                      const SizedBox(width: 3),
+                    ],
+                    Text(
+                      '${pct.toStringAsFixed(pct % 1 == 0 ? 0 : 1)}%',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: statusColor,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 6,
+              backgroundColor: statusColor.withValues(alpha: 0.16),
+              valueColor: AlwaysStoppedAnimation<Color>(statusColor),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Text(
+                  'Sold: $achievedQty / $targetQty units',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: mainText,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  isMet ? 'Target Met' : 'Remaining: $remainingQty units',
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isMet ? AppColors.emeraldSuccess : statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (targetAmt > 0 || achievedAmt > 0) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    'Achieved: LKR ${achievedAmt.toStringAsFixed(2)}',
+                    style: TextStyle(fontSize: 10.5, color: subText),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Target: LKR ${targetAmt.toStringAsFixed(2)}',
+                    textAlign: TextAlign.end,
+                    style: TextStyle(fontSize: 10.5, color: subText),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1144,6 +1408,144 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                             const SizedBox(height: 3),
                             Text(
                               'Goal vs progress',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? AppColors.darkTextSub
+                                    : AppColors.lightTextSub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        if (widget.onOpenCredits != null) {
+                          widget.onOpenCredits!();
+                        } else {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => Scaffold(
+                                appBar: AppBar(title: const Text('Shop Credits')),
+                                body: const PaymentCollectionScreen(),
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.darkInput
+                              : AppColors.lightInput,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: AppColors.purpleAccent.withValues(
+                              alpha: 0.45,
+                            ),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.purpleAccent.withValues(
+                                  alpha: 0.16,
+                                ),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.account_balance_wallet_outlined,
+                                color: AppColors.purpleAccent,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Shop Credits',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Collect & remind dues',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDark
+                                    ? AppColors.darkTextSub
+                                    : AppColors.lightTextSub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        showMyCreditLimitRequestsSheet(context);
+                      },
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppColors.darkInput
+                              : AppColors.lightInput,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: AppColors.amberWarning.withValues(
+                              alpha: 0.45,
+                            ),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.amberWarning.withValues(
+                                  alpha: 0.16,
+                                ),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.verified_user_outlined,
+                                color: AppColors.amberWarning,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Credit Limits',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Limit change requests',
                               style: TextStyle(
                                 fontSize: 11,
                                 color: isDark
@@ -2018,8 +2420,8 @@ class _ProfileSettingsScreenState extends State<ProfileSettingsScreen> {
                 icon: Icons.grid_view_rounded,
                 accentColor: AppColors.primaryOrange,
                 title: 'Quick Action Modules',
-                subtitle: 'Sales reports, targets & appearance',
-                badgeText: 'Reports • Targets • Theme',
+                subtitle: 'Reports, targets, shop credits & appearance',
+                badgeText: 'Reports • Targets • Credits • Theme',
                 onTap: _showQuickActionsModal,
               ),
               const SizedBox(height: 14),

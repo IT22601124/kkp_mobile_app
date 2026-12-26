@@ -8,16 +8,20 @@ import '../provider/shop_provider.dart';
 import '../provider/sales_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_snack_bar.dart';
+import '../widgets/credit_limit_request_sheet.dart';
 
 class PaymentCollectionScreen extends StatefulWidget {
   const PaymentCollectionScreen({super.key});
 
   @override
-  State<PaymentCollectionScreen> createState() => _PaymentCollectionScreenState();
+  State<PaymentCollectionScreen> createState() =>
+      _PaymentCollectionScreenState();
 }
 
 class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
   int? _sendingReminderShopId;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -25,6 +29,12 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<ShopProvider>().getCreditShops();
     });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   double _parseDouble(dynamic val) {
@@ -38,6 +48,15 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
     if (raw == null || raw.trim().isEmpty) return '';
     final trimmed = raw.trim();
     return trimmed.length >= 10 ? trimmed.substring(0, 10) : trimmed;
+  }
+
+  bool _isOverdue(String? dateStr) {
+    if (dateStr == null || dateStr.trim().isEmpty) return false;
+    final parsed = DateTime.tryParse(_formatDateOnly(dateStr));
+    if (parsed == null) return false;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return parsed.isBefore(today);
   }
 
   Future<void> _sendWhatsAppReminder(
@@ -69,12 +88,16 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
         .toList()
       ..sort();
 
-    final earliestDueDate = dueDates.isNotEmpty ? dueDates.first : null;
+    final earliestDueDate = dueDates.isNotEmpty
+        ? dueDates.first
+        : (shop.nextDueDate != null && shop.nextDueDate!.isNotEmpty
+              ? _formatDateOnly(shop.nextDueDate)
+              : null);
 
     final invoiceLines = <String>[];
     for (final s in sales) {
-      final dueAmt = _parseDouble(s['due_amount']);
-      if (dueAmt <= 0) continue;
+      final dueAmt = _parseDouble(s['effective_due_amount'] ?? s['due_amount']);
+      if (dueAmt <= 0.009) continue;
       final code = (s['sale_code'] ?? 'SALE-${s['id']}').toString();
       final dDate = _formatDateOnly(s['payment_due_date']?.toString());
       final dueSuffix = dDate.isNotEmpty ? ' (Due: $dDate)' : '';
@@ -99,7 +122,7 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
         '*Total Credit Balance:* LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
       );
 
-    if (earliestDueDate != null) {
+    if (earliestDueDate != null && earliestDueDate.isNotEmpty) {
       buffer.writeln('*Payment Due Date:* $earliestDueDate');
     }
 
@@ -177,6 +200,9 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
 
   void _showShopCreditDetailsSheet(ShopModel shop) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    // Create the Future once so sheet drags/rebuilds do not re-fetch repeatedly
+    final creditSalesFuture =
+        context.read<SalesProvider>().getShopCreditSales(shop.id);
 
     showModalBottomSheet(
       context: context,
@@ -187,13 +213,13 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
       ),
       builder: (ctx) {
         return DraggableScrollableSheet(
-          initialChildSize: 0.7,
-          minChildSize: 0.4,
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
           maxChildSize: 0.95,
           expand: false,
           builder: (context, scrollController) {
             return FutureBuilder<List<Map<String, dynamic>>>(
-              future: context.read<SalesProvider>().getShopCreditSales(shop.id),
+              future: creditSalesFuture,
               builder: (context, snapshot) {
                 return Padding(
                   padding: const EdgeInsets.all(20.0),
@@ -210,13 +236,21 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                               children: [
                                 Text(
                                   shop.shopName,
-                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
                                   'Owner: ${shop.ownerName.isNotEmpty ? shop.ownerName : "N/A"} | Phone: ${shop.phone.isNotEmpty ? shop.phone : "N/A"}',
-                                  style: TextStyle(fontSize: 11, color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark
+                                        ? AppColors.darkTextSub
+                                        : AppColors.lightTextSub,
+                                  ),
                                 ),
                               ],
                             ),
@@ -234,139 +268,357 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: AppColors.roseDanger.withOpacity(0.12),
+                          color: AppColors.roseDanger.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.roseDanger.withOpacity(0.3)),
+                          border: Border.all(
+                            color: AppColors.roseDanger.withValues(alpha: 0.3),
+                          ),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('Current Credit Balance:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                            Text(
-                              'LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
-                              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: AppColors.roseDanger),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Current Credit Balance:',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                Text(
+                                  'LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 16,
+                                    color: AppColors.roseDanger,
+                                  ),
+                                ),
+                              ],
                             ),
+                            if (shop.hasPendingSettlementCredit) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                'Posted: LKR ${shop.postedCreditBalance.toStringAsFixed(2)}'
+                                '${shop.pendingCreditIssued > 0.009 ? '  •  +Pending Credit: LKR ${shop.pendingCreditIssued.toStringAsFixed(2)}' : ''}'
+                                '${shop.pendingCreditCollected > 0.009 ? '  •  -Pending Collected: LKR ${shop.pendingCreditCollected.toStringAsFixed(2)}' : ''}',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.amberWarning,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
                       const SizedBox(height: 16),
 
-                      const Text('Credit Sales History:', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: AppColors.primaryOrange)),
+                      const Text(
+                        'Credit Sales History:',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryOrange,
+                        ),
+                      ),
                       const SizedBox(height: 8),
 
                       // Sales list
                       Expanded(
-                        child: snapshot.connectionState == ConnectionState.waiting
-                            ?  Center(child:
-                        LoadingAnimationWidget.hexagonDots(
-                          color: AppColors.primaryOrange,
-                          size: 38,
-                        ),
-                        )
+                        child: snapshot.connectionState ==
+                                ConnectionState.waiting
+                            ? Center(
+                                child: LoadingAnimationWidget.hexagonDots(
+                                  color: AppColors.primaryOrange,
+                                  size: 38,
+                                ),
+                              )
                             : snapshot.hasError
-                                ? Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: AppColors.roseDanger)))
-                                : (snapshot.data == null || snapshot.data!.isEmpty)
-                                    ? const Center(
-                                        child: Text('No active credit sales records found.', style: TextStyle(color: AppColors.darkTextSub)),
-                                      )
-                                    : ListView.builder(
-                                        controller: scrollController,
-                                        itemCount: snapshot.data!.length,
-                                        itemBuilder: (context, index) {
-                                          final sale = snapshot.data![index];
-                                          final double total = _parseDouble(sale['total_amount']);
-                                          final double paid = _parseDouble(sale['paid_amount']);
-                                          final double due = _parseDouble(sale['due_amount']);
-                                          final items = (sale['sales_items'] ?? sale['items'] ?? []) as List;
-                                          final String saleCode = sale['sale_code'] ?? 'SALE-${sale['id']}';
-                                          final String dateStr = sale['sale_date'] ?? '';
-                                          final String? paymentDueDate = sale['payment_due_date']?.toString();
+                            ? Center(
+                                child: Text(
+                                  'Error: ${snapshot.error}',
+                                  style: const TextStyle(
+                                    color: AppColors.roseDanger,
+                                  ),
+                                ),
+                              )
+                            : (snapshot.data == null || snapshot.data!.isEmpty)
+                            ? const Center(
+                                child: Text(
+                                  'No active credit sales records found.',
+                                  style: TextStyle(
+                                    color: AppColors.darkTextSub,
+                                  ),
+                                ),
+                              )
+                            : ListView.builder(
+                                controller: scrollController,
+                                itemCount: snapshot.data!.length,
+                                itemBuilder: (context, index) {
+                                  final sale = snapshot.data![index];
+                                  final double total =
+                                      _parseDouble(sale['total_amount']);
+                                  final double paid =
+                                      _parseDouble(sale['paid_amount']);
+                                  final double due = _parseDouble(
+                                    sale['effective_due_amount'] ??
+                                        sale['due_amount'],
+                                  );
+                                  final double pendingCollected = _parseDouble(
+                                    sale['pending_collected_amount'],
+                                  );
+                                  final bool isPendingSettlement =
+                                      (sale['ledger_status'] ?? '')
+                                          .toString()
+                                          .toUpperCase() ==
+                                      'PENDING_SETTLEMENT';
+                                  final items = (sale['sales_items'] ??
+                                      sale['items'] ??
+                                      []) as List;
+                                  final String saleCode =
+                                      sale['sale_code'] ??
+                                      'SALE-${sale['id']}';
+                                  final String dateStr =
+                                      sale['sale_date']?.toString() ?? '';
+                                  final String? paymentDueDate =
+                                      sale['payment_due_date']?.toString();
 
-                                          return Card(
-                                            margin: const EdgeInsets.only(bottom: 10),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(12),
-                                              side: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
-                                            ),
-                                            color: isDark ? AppColors.darkCard : AppColors.lightCard,
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(12.0),
-                                              child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  Row(
-                                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                    children: [
-                                                      Text(
+                                  return Card(
+                                    margin: const EdgeInsets.only(bottom: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      side: BorderSide(
+                                        color: isDark
+                                            ? AppColors.darkBorder
+                                            : AppColors.lightBorder,
+                                      ),
+                                    ),
+                                    color: isDark
+                                        ? AppColors.darkCard
+                                        : AppColors.lightCard,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(12.0),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Row(
+                                                  children: [
+                                                    Flexible(
+                                                      child: Text(
                                                         saleCode,
-                                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.primaryOrange),
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 13,
+                                                          color: AppColors
+                                                              .primaryOrange,
+                                                        ),
                                                       ),
-                                                      Text(
-                                                        dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr,
-                                                        style: TextStyle(fontSize: 11, color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(height: 6),
-
-                                                  Row(
-                                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                    children: [
-                                                      Text('Total: LKR ${total.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12)),
-                                                      Text('Paid: LKR ${paid.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, color: AppColors.emeraldSuccess)),
-                                                      Text(
-                                                        'Due: LKR ${due.toStringAsFixed(2)}',
-                                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.roseDanger),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  if (paymentDueDate != null && paymentDueDate.isNotEmpty) ...[
-                                                    const SizedBox(height: 6),
-                                                    Row(
-                                                      children: [
-                                                        const Icon(Icons.event, size: 13, color: AppColors.amberWarning),
-                                                        const SizedBox(width: 4),
-                                                        Text(
-                                                          'Payment Due Date: ${paymentDueDate.length >= 10 ? paymentDueDate.substring(0, 10) : paymentDueDate}',
-                                                          style: const TextStyle(
-                                                            fontSize: 11,
-                                                            fontWeight: FontWeight.bold,
-                                                            color: AppColors.amberWarning,
+                                                    ),
+                                                    if (isPendingSettlement) ...[
+                                                      const SizedBox(width: 6),
+                                                      Container(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 6,
+                                                              vertical: 2,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: AppColors
+                                                              .amberWarning
+                                                              .withValues(
+                                                                alpha: 0.16,
+                                                              ),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                6,
+                                                              ),
+                                                        ),
+                                                        child: const Text(
+                                                          'Pending Sheet',
+                                                          style: TextStyle(
+                                                            fontSize: 9.5,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: AppColors
+                                                                .amberWarning,
                                                           ),
                                                         ),
-                                                      ],
-                                                    ),
+                                                      ),
+                                                    ],
                                                   ],
+                                                ),
+                                              ),
+                                              Text(
+                                                dateStr.length >= 10
+                                                    ? dateStr.substring(0, 10)
+                                                    : dateStr,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: isDark
+                                                      ? AppColors.darkTextSub
+                                                      : AppColors.lightTextSub,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
 
-                                                  if (items.isNotEmpty) ...[
-                                                    const Divider(height: 12),
-                                                    Text('Items (${items.length}):', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                                    const SizedBox(height: 4),
-                                                    Column(
-                                                      children: items.map((i) {
-                                                        final itemObj = i['item'] ?? {};
-                                                        final name = itemObj['name'] ?? itemObj['item_name'] ?? 'Item #${i['item_id']}';
-                                                        final int qty = (i['quantity'] is num) ? (i['quantity'] as num).toInt() : (int.tryParse(i['quantity']?.toString() ?? '1') ?? 1);
-                                                        final double price = _parseDouble(i['unit_price']);
-                                                        return Padding(
-                                                          padding: const EdgeInsets.symmetric(vertical: 2.0),
-                                                          child: Row(
-                                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                            children: [
-                                                              Text('- $name (x$qty)', style: const TextStyle(fontSize: 11)),
-                                                              Text('LKR ${(qty * price).toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500)),
-                                                            ],
-                                                          ),
-                                                        );
-                                                      }).toList(),
-                                                    ),
-                                                  ],
-                                                ],
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Text(
+                                                'Total: LKR ${total.toStringAsFixed(2)}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Paid: LKR ${paid.toStringAsFixed(2)}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color:
+                                                      AppColors.emeraldSuccess,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Due: LKR ${due.toStringAsFixed(2)}',
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: AppColors.roseDanger,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (pendingCollected > 0.009) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Includes LKR ${pendingCollected.toStringAsFixed(2)} collected (awaiting settlement approval)',
+                                              style: const TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.emeraldSuccess,
                                               ),
                                             ),
-                                          );
-                                        },
+                                          ],
+                                          if (paymentDueDate != null &&
+                                              paymentDueDate.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.event,
+                                                  size: 13,
+                                                  color: _isOverdue(
+                                                    paymentDueDate,
+                                                  )
+                                                      ? AppColors.roseDanger
+                                                      : AppColors.amberWarning,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  'Payment Due Date: ${paymentDueDate.length >= 10 ? paymentDueDate.substring(0, 10) : paymentDueDate}'
+                                                  '${_isOverdue(paymentDueDate) ? ' (Overdue)' : ''}',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: _isOverdue(
+                                                      paymentDueDate,
+                                                    )
+                                                        ? AppColors.roseDanger
+                                                        : AppColors
+                                                              .amberWarning,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+
+                                          if (items.isNotEmpty) ...[
+                                            const Divider(height: 12),
+                                            Text(
+                                              'Items (${items.length}):',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Column(
+                                              children: items.map((i) {
+                                                final itemObj = i['item'] ?? {};
+                                                final name =
+                                                    itemObj['name'] ??
+                                                    itemObj['item_name'] ??
+                                                    'Item #${i['item_id']}';
+                                                final int qty =
+                                                    (i['quantity'] is num)
+                                                    ? (i['quantity'] as num)
+                                                          .toInt()
+                                                    : (int.tryParse(
+                                                            i['quantity']
+                                                                    ?.toString() ??
+                                                                '1',
+                                                          ) ??
+                                                          1);
+                                                final double price =
+                                                    _parseDouble(
+                                                      i['unit_price'],
+                                                    );
+                                                return Padding(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 2.0,
+                                                      ),
+                                                  child: Row(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .spaceBetween,
+                                                    children: [
+                                                      Expanded(
+                                                        child: Text(
+                                                          '- $name (x$qty)',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontSize: 11,
+                                                              ),
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      Text(
+                                                        'LKR ${(qty * price).toStringAsFixed(2)}',
+                                                        style: const TextStyle(
+                                                          fontSize: 11,
+                                                          fontWeight:
+                                                              FontWeight.w500,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                              }).toList(),
+                                            ),
+                                          ],
+                                        ],
                                       ),
+                                    ),
+                                  );
+                                },
+                              ),
                       ),
 
                       const SizedBox(height: 10),
@@ -380,15 +632,27 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                   shop,
                                   creditSales: snapshot.data ?? const [],
                                 ),
-                                icon: const Icon(Icons.chat, size: 18, color: Colors.white),
+                                icon: const Icon(
+                                  Icons.chat,
+                                  size: 18,
+                                  color: Colors.white,
+                                ),
                                 label: const Text(
                                   'WhatsApp Reminder',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
                                 ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: const Color(0xFF25D366),
-                                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
                                 ),
                               ),
                             ),
@@ -402,15 +666,27 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                   Navigator.pop(ctx);
                                   _collectCashDialog(shop);
                                 },
-                                icon: const Icon(Icons.payments_outlined, size: 18, color: Colors.white),
+                                icon: const Icon(
+                                  Icons.payments_outlined,
+                                  size: 18,
+                                  color: Colors.white,
+                                ),
                                 label: const Text(
                                   'Collect Cash',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.white,
+                                  ),
                                 ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppColors.purpleAccent,
-                                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
                                 ),
                               ),
                             ),
@@ -428,89 +704,37 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
     );
   }
 
-  void _collectCashDialog(ShopModel shop) {
-    final amountController = TextEditingController(text: shop.currentCreditBalance.toStringAsFixed(2));
-
-    showDialog(
+  Future<void> _collectCashDialog(ShopModel shop) async {
+    final result = await showDialog<_CollectCashResult>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text('Settle Credit - ${shop.shopName}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Shop Code: ${shop.shopCode}', style: const TextStyle(fontSize: 12, color: AppColors.primaryOrange)),
-            const SizedBox(height: 6),
-            Text('Current Credit Outstanding: LKR ${shop.currentCreditBalance.toStringAsFixed(2)}',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.roseDanger)),
-            const SizedBox(height: 14),
-            TextField(
-              controller: amountController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Collected Amount (LKR)',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCEL'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.purpleAccent),
-            onPressed: () async {
-              final double amount = double.tryParse(amountController.text) ?? 0.0;
-              if (amount <= 0) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Please enter a valid amount'), backgroundColor: AppColors.roseDanger),
-                );
-                return;
-              }
-
-              Navigator.pop(ctx);
-              final shopProvider = context.read<ShopProvider>();
-              final success = await shopProvider.settleCredit(
-                shopId: shop.id,
-                amount: amount,
-                shopName: shop.shopName,
-              );
-
-              if (mounted) {
-                if (success && shopProvider.lastOperationQueuedOffline) {
-                  AppSnackBar.showWarning(
-                    context,
-                    title: 'No Signal — Saved Offline',
-                    message:
-                        'Collected LKR ${amount.toStringAsFixed(2)} from ${shop.shopName}. Saved locally and will sync automatically when signal returns.',
-                    duration: const Duration(seconds: 4),
-                  );
-                } else if (success) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Successfully collected LKR ${amount.toStringAsFixed(2)} from ${shop.shopName}!'),
-                      backgroundColor: AppColors.emeraldSuccess,
-                    ),
-                  );
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Failed to record credit settlement'),
-                      backgroundColor: AppColors.roseDanger,
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text('CONFIRM SETTLEMENT', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
+      barrierDismissible: false,
+      builder: (_) => _CollectCashDialog(shop: shop),
     );
+
+    if (!mounted || result == null) return;
+
+    if (result.queuedOffline) {
+      AppSnackBar.showWarning(
+        context,
+        title: 'No Signal — Saved Offline',
+        message:
+            'Collected LKR ${result.amount.toStringAsFixed(2)} from ${shop.shopName}. Saved locally and will sync automatically when signal returns.',
+        duration: const Duration(seconds: 4),
+      );
+    } else if (result.success) {
+      AppSnackBar.showSuccess(
+        context,
+        title: 'Credit Collected',
+        message:
+            'Recorded LKR ${result.amount.toStringAsFixed(2)} from ${shop.shopName}.',
+      );
+    } else if (result.errorMessage != null) {
+      AppSnackBar.showError(
+        context,
+        title: 'Collection Failed',
+        message: result.errorMessage!,
+      );
+    }
   }
 
   @override
@@ -522,8 +746,23 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
       body: SafeArea(
         child: Consumer<ShopProvider>(
           builder: (context, shopProvider, _) {
-            final creditShops = shopProvider.creditShops;
-            final double totalOutstanding = creditShops.fold(0.0, (sum, shop) => sum + shop.currentCreditBalance);
+            final allCreditShops = shopProvider.creditShops;
+            final query = _searchQuery.trim().toLowerCase();
+            final creditShops = query.isEmpty
+                ? allCreditShops
+                : allCreditShops.where((shop) {
+                    return shop.shopName.toLowerCase().contains(query) ||
+                        shop.shopCode.toLowerCase().contains(query) ||
+                        shop.ownerName.toLowerCase().contains(query) ||
+                        shop.phone.toLowerCase().contains(query);
+                  }).toList();
+            final double totalOutstanding = allCreditShops.fold(
+              0.0,
+              (sum, shop) => sum + shop.currentCreditBalance,
+            );
+            final int pendingSheetCount = allCreditShops
+                .where((s) => s.hasPendingSettlementCredit)
+                .length;
 
             return RefreshIndicator(
               onRefresh: () => shopProvider.getCreditShops(),
@@ -537,75 +776,251 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                     // Total Shop Credit Outstanding Header Card
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.all(20),
+                      padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
                         color: isDark ? AppColors.darkCard : AppColors.lightCard,
                         borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppColors.purpleAccent.withOpacity(0.5), width: 1.5),
+                        border: Border.all(
+                          color: AppColors.purpleAccent.withValues(alpha: 0.5),
+                          width: 1.5,
+                        ),
                         boxShadow: [
                           BoxShadow(
-                            color: AppColors.purpleAccent.withOpacity(0.15),
+                            color: AppColors.purpleAccent.withValues(
+                              alpha: 0.15,
+                            ),
                             blurRadius: 16,
                             offset: const Offset(0, 8),
                           ),
                         ],
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Column(
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                'TOTAL SHOP CREDIT OUTSTANDING',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
-                                  letterSpacing: 1.0,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'TOTAL SHOP CREDIT OUTSTANDING',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark
+                                            ? AppColors.darkTextSub
+                                            : AppColors.lightTextSub,
+                                        letterSpacing: 0.8,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'LKR ${totalOutstanding.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        fontSize: 25,
+                                        fontWeight: FontWeight.w900,
+                                        color: AppColors.purpleAccent,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'LKR ${totalOutstanding.toStringAsFixed(2)}',
-                                style: const TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w900,
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.refresh,
                                   color: AppColors.purpleAccent,
+                                ),
+                                onPressed: () => shopProvider.getCreditShops(),
+                                tooltip: 'Refresh Credit Balance',
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.purpleAccent.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  '${allCreditShops.length} ${allCreditShops.length == 1 ? 'Credit Shop' : 'Credit Shops'}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.purpleAccent,
+                                  ),
+                                ),
+                              ),
+                              if (pendingSheetCount > 0)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.amberWarning.withValues(
+                                      alpha: 0.15,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '$pendingSheetCount Pending Sheet Approval',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.amberWarning,
+                                    ),
+                                  ),
+                                ),
+                              InkWell(
+                                onTap: () =>
+                                    showMyCreditLimitRequestsSheet(context),
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.cyanAccent.withValues(
+                                      alpha: 0.14,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.verified_user_outlined,
+                                        size: 13,
+                                        color: AppColors.cyanAccent,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'Limit Requests',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.cyanAccent,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                          IconButton(
-                            icon: const Icon(Icons.refresh, color: AppColors.purpleAccent),
-                            onPressed: () => shopProvider.getCreditShops(),
-                            tooltip: 'Refresh Credit Balance',
-                          ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 14),
+
+                    if (allCreditShops.isNotEmpty) ...[
+                      TextField(
+                        controller: _searchController,
+                        onChanged: (val) => setState(() => _searchQuery = val),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          hintText:
+                              'Search credit shops by name, code, owner...',
+                          hintStyle: const TextStyle(fontSize: 12),
+                          prefixIcon: const Icon(
+                            Icons.search,
+                            color: AppColors.darkTextSub,
+                            size: 20,
+                          ),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.close, size: 18),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          border: const OutlineInputBorder(
+                            borderRadius: BorderRadius.all(Radius.circular(12)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                    ],
 
                     // Credit Shops List
-                    if (shopProvider.isLoading && creditShops.isEmpty)
-                       Center(
-                        child: LoadingAnimationWidget.hexagonDots(
-                          color: AppColors.purpleAccent,
-                          size: 38,
+                    if (shopProvider.isLoading && allCreditShops.isEmpty)
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 40),
+                          child: LoadingAnimationWidget.hexagonDots(
+                            color: AppColors.purpleAccent,
+                            size: 38,
+                          ),
+                        ),
+                      )
+                    else if (allCreditShops.isEmpty)
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 32),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.check_circle_outline,
+                                size: 56,
+                                color: AppColors.emeraldSuccess,
+                              ),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'No Outstanding Credit Balances!',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'All retail outlets on your route have zero credit due.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: isDark
+                                      ? AppColors.darkTextSub
+                                      : AppColors.lightTextSub,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       )
                     else if (creditShops.isEmpty)
                       Center(
-                        child: Column(
-                          children: [
-                            const Icon(Icons.check_circle_outline, size: 56, color: AppColors.emeraldSuccess),
-                            const SizedBox(height: 12),
-                            const Text('No Outstanding Credit Balances!',
-                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 4),
-                            Text('All retail outlets have zero credit due balance.',
-                                style: TextStyle(color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub, fontSize: 12)),
-                          ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 32),
+                          child: Text(
+                            'No credit shops match "$_searchQuery".',
+                            style: TextStyle(
+                              color: isDark
+                                  ? AppColors.darkTextSub
+                                  : AppColors.lightTextSub,
+                              fontSize: 13,
+                            ),
+                          ),
                         ),
                       )
                     else
@@ -616,13 +1031,25 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                         itemBuilder: (context, index) {
                           final shop = creditShops[index];
                           final due = shop.currentCreditBalance;
+                          final dueDateText = _formatDateOnly(shop.nextDueDate);
+                          final overdue = _isOverdue(shop.nextDueDate);
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 12),
                             decoration: BoxDecoration(
-                              color: isDark ? AppColors.darkCard : AppColors.lightCard,
+                              color: isDark
+                                  ? AppColors.darkCard
+                                  : AppColors.lightCard,
                               borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                              border: Border.all(
+                                color: overdue
+                                    ? AppColors.roseDanger.withValues(
+                                        alpha: 0.55,
+                                      )
+                                    : (isDark
+                                          ? AppColors.darkBorder
+                                          : AppColors.lightBorder),
+                              ),
                             ),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(16),
@@ -634,19 +1061,54 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                   children: [
                                     Row(
                                       children: [
-                                        Flexible(
-                                          child: Text(
-                                            shop.shopName,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.bold,
-                                              color: isDark ? AppColors.darkTextMain : AppColors.lightTextMain,
-                                            ),
+                                        Expanded(
+                                          child: Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  shop.shopName,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.bold,
+                                                    color: isDark
+                                                        ? AppColors.darkTextMain
+                                                        : AppColors
+                                                              .lightTextMain,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              const Icon(
+                                                Icons.info_outline,
+                                                size: 14,
+                                                color: AppColors.purpleAccent,
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        const SizedBox(width: 6),
-                                        const Icon(Icons.info_outline, size: 14, color: AppColors.purpleAccent),
+                                        if (shop.hasPendingSettlementCredit)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.amberWarning
+                                                  .withValues(alpha: 0.16),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                            child: const Text(
+                                              'Pending Sheet',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: AppColors.amberWarning,
+                                              ),
+                                            ),
+                                          ),
                                       ],
                                     ),
                                     const SizedBox(height: 4),
@@ -654,46 +1116,120 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                       'Code: ${shop.shopCode} | ${shop.address.isNotEmpty ? shop.address : "No Address"}',
                                       style: TextStyle(
                                         fontSize: 11,
-                                        color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
+                                        color: isDark
+                                            ? AppColors.darkTextSub
+                                            : AppColors.lightTextSub,
                                       ),
                                     ),
                                     const SizedBox(height: 8),
-                                    Text(
-                                      'Due Outstanding: LKR ${due.toStringAsFixed(2)}',
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppColors.roseDanger,
-                                      ),
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Due Outstanding: LKR ${due.toStringAsFixed(2)}',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.roseDanger,
+                                          ),
+                                        ),
+                                        if (dueDateText.isNotEmpty)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: (overdue
+                                                      ? AppColors.roseDanger
+                                                      : AppColors.amberWarning)
+                                                  .withValues(alpha: 0.14),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              overdue
+                                                  ? 'Overdue: $dueDateText'
+                                                  : 'Due: $dueDateText',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: overdue
+                                                    ? AppColors.roseDanger
+                                                    : AppColors.amberWarning,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
+                                    if (shop.hasPendingSettlementCredit) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        shop.pendingCreditCollected > 0.009
+                                            ? 'Pending sheet: +LKR ${shop.pendingCreditIssued.toStringAsFixed(2)} issued, -LKR ${shop.pendingCreditCollected.toStringAsFixed(2)} collected'
+                                            : 'Includes LKR ${shop.pendingCreditIssued.toStringAsFixed(2)} awaiting settlement approval',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: isDark
+                                              ? AppColors.darkTextSub
+                                              : AppColors.lightTextSub,
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 12),
                                     Row(
                                       children: [
                                         Expanded(
                                           child: ElevatedButton.icon(
-                                            onPressed: _sendingReminderShopId == shop.id
+                                            onPressed:
+                                                _sendingReminderShopId ==
+                                                    shop.id
                                                 ? null
-                                                : () => _sendWhatsAppReminder(shop),
-                                            icon: _sendingReminderShopId == shop.id
+                                                : () => _sendWhatsAppReminder(
+                                                    shop,
+                                                  ),
+                                            icon:
+                                                _sendingReminderShopId ==
+                                                    shop.id
                                                 ? const SizedBox(
                                                     width: 14,
                                                     height: 14,
-                                                    child: CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: Colors.white,
-                                                    ),
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                          color: Colors.white,
+                                                        ),
                                                   )
-                                                : const Icon(Icons.chat, size: 15, color: Colors.white),
+                                                : const Icon(
+                                                    Icons.chat,
+                                                    size: 15,
+                                                    color: Colors.white,
+                                                  ),
                                             label: Text(
-                                              _sendingReminderShopId == shop.id ? 'Preparing...' : 'Remind',
-                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                              _sendingReminderShopId == shop.id
+                                                  ? 'Preparing...'
+                                                  : 'Remind',
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                              ),
                                             ),
                                             style: ElevatedButton.styleFrom(
-                                              backgroundColor: const Color(0xFF25D366),
+                                              backgroundColor: const Color(
+                                                0xFF25D366,
+                                              ),
                                               foregroundColor: Colors.white,
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 10,
+                                                  ),
                                               shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(12),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
                                               ),
                                             ),
                                           ),
@@ -701,18 +1237,32 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: ElevatedButton.icon(
-                                            onPressed: () => _collectCashDialog(shop),
-                                            icon: const Icon(Icons.payments_outlined, size: 15, color: Colors.white),
+                                            onPressed: () =>
+                                                _collectCashDialog(shop),
+                                            icon: const Icon(
+                                              Icons.payments_outlined,
+                                              size: 15,
+                                              color: Colors.white,
+                                            ),
                                             label: const Text(
                                               'Collect Cash',
-                                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                              ),
                                             ),
                                             style: ElevatedButton.styleFrom(
-                                              backgroundColor: AppColors.purpleAccent,
+                                              backgroundColor:
+                                                  AppColors.purpleAccent,
                                               foregroundColor: Colors.white,
-                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 10,
+                                                  ),
                                               shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(12),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
                                               ),
                                             ),
                                           ),
@@ -734,6 +1284,179 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
           },
         ),
       ),
+    );
+  }
+}
+
+class _CollectCashResult {
+  final bool success;
+  final bool queuedOffline;
+  final double amount;
+  final String? errorMessage;
+
+  const _CollectCashResult({
+    required this.success,
+    required this.amount,
+    this.queuedOffline = false,
+    this.errorMessage,
+  });
+}
+
+class _CollectCashDialog extends StatefulWidget {
+  final ShopModel shop;
+
+  const _CollectCashDialog({required this.shop});
+
+  @override
+  State<_CollectCashDialog> createState() => _CollectCashDialogState();
+}
+
+class _CollectCashDialogState extends State<_CollectCashDialog> {
+  late final TextEditingController _amountController;
+  String? _validationError;
+  bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _amountController = TextEditingController(
+      text: widget.shop.currentCreditBalance.toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    final amount = double.tryParse(_amountController.text.trim()) ?? 0.0;
+    if (amount <= 0) {
+      setState(() => _validationError = 'Please enter a valid positive amount.');
+      return;
+    }
+    if (amount > widget.shop.currentCreditBalance + 0.009) {
+      setState(
+        () => _validationError =
+            'Amount cannot exceed outstanding LKR ${widget.shop.currentCreditBalance.toStringAsFixed(2)}.',
+      );
+      return;
+    }
+
+    setState(() {
+      _validationError = null;
+      _submitting = true;
+    });
+
+    final shopProvider = context.read<ShopProvider>();
+    final success = await shopProvider.settleCredit(
+      shopId: widget.shop.id,
+      amount: amount,
+      shopName: widget.shop.shopName,
+    );
+
+    if (!mounted) return;
+    Navigator.pop(
+      context,
+      _CollectCashResult(
+        success: success,
+        queuedOffline: success && shopProvider.lastOperationQueuedOffline,
+        amount: amount,
+        errorMessage: success
+            ? null
+            : (shopProvider.lastCreditError ??
+                  'Failed to record credit settlement.'),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text(
+        'Settle Credit - ${widget.shop.shopName}',
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Shop Code: ${widget.shop.shopCode}',
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.primaryOrange,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Current Credit Outstanding: LKR ${widget.shop.currentCreditBalance.toStringAsFixed(2)}',
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+              color: AppColors.roseDanger,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _amountController,
+            enabled: !_submitting,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) {
+              if (_validationError != null) {
+                setState(() => _validationError = null);
+              }
+            },
+            decoration: InputDecoration(
+              labelText: 'Collected Amount (LKR)',
+              border: const OutlineInputBorder(),
+              isDense: true,
+              errorText: _validationError,
+              suffixIcon: TextButton(
+                onPressed: _submitting
+                    ? null
+                    : () {
+                        _amountController.text = widget
+                            .shop
+                            .currentCreditBalance
+                            .toStringAsFixed(2);
+                        setState(() => _validationError = null);
+                      },
+                child: const Text(
+                  'FULL',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.purpleAccent,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _submitting ? null : _submit,
+          child: _submitting
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('CONFIRM SETTLEMENT'),
+        ),
+      ],
     );
   }
 }

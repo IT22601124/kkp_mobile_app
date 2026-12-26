@@ -328,9 +328,46 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Restores a previously authenticated rep session directly from local cache
+  /// when the app is launched without internet connectivity.
+  Future<bool> restoreOfflineSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      final cachedUserRaw = prefs.getString('cached_user_json');
+      if (token == null ||
+          token.isEmpty ||
+          cachedUserRaw == null ||
+          cachedUserRaw.isEmpty) {
+        return false;
+      }
+
+      final cachedMap = Map<String, dynamic>.from(
+        jsonDecode(cachedUserRaw) as Map,
+      );
+      _adoptToken(token);
+      _user = UserModel.fromJson(cachedMap);
+      await OfflineSyncService().setActiveUser(_user?.id);
+      OfflineSyncService().markOffline();
+      _isLoggedIn = true;
+      notifyListeners();
+      debugPrint('Restored offline rep session for ${_user?.name}');
+      return true;
+    } catch (e) {
+      debugPrint('Failed to restore offline session: $e');
+      return false;
+    }
+  }
+
   Future<void> checkHealth() async {
     try {
-      final response = await _dioClient.get(ApiRoutes.CHECKHEALTH);
+      final response = await _dioClient.get(
+        ApiRoutes.CHECKHEALTH,
+        options: Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 6),
+        ),
+      );
       if (response.statusCode == 200) {
         debugPrint('Health check successful');
       } else {

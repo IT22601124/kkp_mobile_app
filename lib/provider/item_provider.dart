@@ -98,7 +98,9 @@ class ItemProvider extends ChangeNotifier {
         if (cached is List) {
           listItems = cached
               .whereType<Map>()
-              .map((json) => ItemModel.fromJson(Map<String, dynamic>.from(json)))
+              .map(
+                (json) => ItemModel.fromJson(Map<String, dynamic>.from(json)),
+              )
               .toList();
           notifyListeners();
         }
@@ -111,7 +113,9 @@ class ItemProvider extends ChangeNotifier {
         if (cached is List) {
           listItems = cached
               .whereType<Map>()
-              .map((json) => ItemModel.fromJson(Map<String, dynamic>.from(json)))
+              .map(
+                (json) => ItemModel.fromJson(Map<String, dynamic>.from(json)),
+              )
               .toList();
           notifyListeners();
           return listItems;
@@ -323,7 +327,9 @@ class ItemProvider extends ChangeNotifier {
         if (cached is List) {
           listBranchStocks = cached
               .whereType<Map>()
-              .map((e) => BranchStockModel.fromJson(Map<String, dynamic>.from(e)))
+              .map(
+                (e) => BranchStockModel.fromJson(Map<String, dynamic>.from(e)),
+              )
               .toList();
           notifyListeners();
           return listBranchStocks;

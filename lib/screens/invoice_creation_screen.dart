@@ -17,8 +17,13 @@ import '../widgets/location_status_chip.dart';
 
 class InvoiceCreationScreen extends StatefulWidget {
   final Outlet? initialOutlet;
+  final ShopModel? initialShop;
 
-  const InvoiceCreationScreen({super.key, this.initialOutlet});
+  const InvoiceCreationScreen({
+    super.key,
+    this.initialOutlet,
+    this.initialShop,
+  });
 
   @override
   State<InvoiceCreationScreen> createState() => _InvoiceCreationScreenState();
@@ -32,7 +37,9 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.initialOutlet != null) {
+    if (widget.initialShop != null) {
+      _selectedShop = widget.initialShop;
+    } else if (widget.initialOutlet != null) {
       _selectedShop = ShopModel(
         id: widget.initialOutlet!.id,
         routeId: 1,
@@ -2155,6 +2162,105 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                     ],
 
                     if (paymentType == 'CREDIT' || dueAmount > 0.009) ...[
+                      if (_selectedShop != null)
+                        Builder(
+                          builder: (_) {
+                            final currentDue =
+                                _selectedShop!.currentCreditBalance;
+                            final limit = _selectedShop!.creditLimit;
+                            final projectedDue = currentDue + dueAmount;
+                            final exceedsLimit =
+                                limit > 0 && projectedDue > limit + 0.009;
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: exceedsLimit
+                                    ? AppColors.roseDanger.withValues(
+                                        alpha: 0.12,
+                                      )
+                                    : AppColors.purpleAccent.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: exceedsLimit
+                                      ? AppColors.roseDanger.withValues(
+                                          alpha: 0.5,
+                                        )
+                                      : AppColors.purpleAccent.withValues(
+                                          alpha: 0.35,
+                                        ),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'Existing Credit:',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: isDark
+                                              ? AppColors.darkTextSub
+                                              : AppColors.lightTextSub,
+                                        ),
+                                      ),
+                                      Text(
+                                        'LKR ${currentDue.toStringAsFixed(2)}',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'After This Sale:',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? AppColors.darkTextMain
+                                              : AppColors.lightTextMain,
+                                        ),
+                                      ),
+                                      Text(
+                                        'LKR ${projectedDue.toStringAsFixed(2)}${limit > 0 ? ' / Limit ${limit.toStringAsFixed(0)}' : ''}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: exceedsLimit
+                                              ? AppColors.roseDanger
+                                              : AppColors.purpleAccent,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (exceedsLimit) ...[
+                                    const SizedBox(height: 4),
+                                    const Text(
+                                      'Heads up: Projected credit exceeds this shop\'s credit limit.',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.roseDanger,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                       Container(
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(12),
@@ -2616,9 +2722,20 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                                   .getRepStocks(repId);
                                             }
                                             if (context.mounted) {
-                                              await context
-                                                  .read<ShopProvider>()
-                                                  .getTodayVisitedShops();
+                                              final sp = context
+                                                  .read<ShopProvider>();
+                                              await Future.wait([
+                                                sp.getTodayVisitedShops(),
+                                                if (paymentType == 'CREDIT' ||
+                                                    dueAmount > 0.009) ...[
+                                                  sp.getCreditShops(),
+                                                  sp
+                                                      .getShopsByRoute()
+                                                      .catchError(
+                                                        (_) => sp.listShops,
+                                                      ),
+                                                ],
+                                              ]);
                                             }
                                           }
                                         }
@@ -2672,9 +2789,10 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
     );
   }
 
-  Future<void> _shareReceiptPdf(ReceiptData receiptData) async {
+  Future<bool> _shareReceiptPdf(ReceiptData receiptData) async {
     try {
       await ReceiptPdfService.shareReceiptPdf(receiptData);
+      return true;
     } catch (e) {
       if (mounted) {
         AppSnackBar.showError(
@@ -2683,6 +2801,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
           message: 'Could not generate or share receipt PDF.',
         );
       }
+      return false;
     }
   }
 
@@ -2699,6 +2818,108 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
       MaterialPageRoute(
         builder: (ctx) {
           bool isSharingPdf = false;
+          bool hasSharedReceipt = false;
+
+          Future<void> handleDoneTap(
+            void Function(void Function()) setReceiptState,
+          ) async {
+            if (isSharingPdf) return;
+            if (hasSharedReceipt) {
+              Navigator.pop(ctx);
+              return;
+            }
+
+            final choice = await showDialog<String>(
+              context: ctx,
+              builder: (dialogCtx) => AlertDialog(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                title: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF25D366).withValues(alpha: 0.14),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.chat_rounded,
+                        color: Color(0xFF25D366),
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Share to WhatsApp?',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                content: Text(
+                  'Would you like to share the receipt ($saleCode) for ${receiptData.shopName} to WhatsApp before closing?',
+                  style: const TextStyle(fontSize: 13.5, height: 1.4),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogCtx, 'skip'),
+                    child: const Text(
+                      'Skip',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.pop(dialogCtx, 'share'),
+                    icon: const Icon(
+                      Icons.picture_as_pdf,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                    label: const Text(
+                      'Share to WhatsApp',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF25D366),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+
+            if (!ctx.mounted || choice == null) return;
+
+            if (choice == 'skip') {
+              Navigator.pop(ctx);
+              return;
+            }
+
+            if (choice == 'share') {
+              setReceiptState(() => isSharingPdf = true);
+              final shared = await _shareReceiptPdf(receiptData);
+              if (!ctx.mounted) return;
+              setReceiptState(() {
+                isSharingPdf = false;
+                if (shared) hasSharedReceipt = true;
+              });
+              if (shared && ctx.mounted) {
+                Navigator.pop(ctx);
+              }
+            }
+          }
+
           return StatefulBuilder(
             builder: (ctx, setReceiptState) => Scaffold(
               backgroundColor: Colors.white,
@@ -2830,9 +3051,13 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                               ? null
                               : () async {
                                   setReceiptState(() => isSharingPdf = true);
-                                  await _shareReceiptPdf(receiptData);
+                                  final shared =
+                                      await _shareReceiptPdf(receiptData);
                                   if (ctx.mounted) {
-                                    setReceiptState(() => isSharingPdf = false);
+                                    setReceiptState(() {
+                                      isSharingPdf = false;
+                                      if (shared) hasSharedReceipt = true;
+                                    });
                                   }
                                 },
                           icon: isSharingPdf
@@ -2874,7 +3099,9 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                         width: double.infinity,
                         height: 54,
                         child: TextButton(
-                          onPressed: () => Navigator.pop(ctx),
+                          onPressed: isSharingPdf
+                              ? null
+                              : () => handleDoneTap(setReceiptState),
                           style: TextButton.styleFrom(
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(16),
@@ -2939,6 +3166,26 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
     );
   }
 
+  Future<void> _showShopSearchPicker(List<ShopModel> shops, bool isDark) async {
+    final picked = await showModalBottomSheet<ShopModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? AppColors.darkCard : AppColors.lightCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => _ShopSearchSheet(
+        shops: shops,
+        selectedShopId: _selectedShop?.id,
+        isDark: isDark,
+      ),
+    );
+
+    if (picked != null && mounted) {
+      setState(() => _selectedShop = picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -2972,76 +3219,66 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                           }
                         }
 
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppColors.darkCard
-                                : AppColors.lightCard,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: isDark
-                                  ? AppColors.darkBorder
-                                  : AppColors.lightBorder,
+                        final selectedLabel = _selectedShop != null
+                            ? '${_selectedShop!.shopName} (${_selectedShop!.shopCode.isNotEmpty ? _selectedShop!.shopCode : "SH-${_selectedShop!.id}"})'
+                            : (shopProvider.isLoading
+                                  ? 'Loading shops...'
+                                  : 'Select Shop');
+
+                        return InkWell(
+                          onTap: shopProvider.isLoading && shops.isEmpty
+                              ? null
+                              : () => _showShopSearchPicker(shops, isDark),
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 12,
                             ),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<ShopModel>(
-                              value:
-                                  (shops.isNotEmpty &&
-                                      _selectedShop != null &&
-                                      shops.contains(_selectedShop))
-                                  ? _selectedShop
-                                  : null,
-                              hint: Text(
-                                _selectedShop != null
-                                    ? '${_selectedShop!.shopName} (${_selectedShop!.shopCode.isNotEmpty ? _selectedShop!.shopCode : "SH-${_selectedShop!.id}"})'
-                                    : (shopProvider.isLoading
-                                          ? 'Loading shops...'
-                                          : 'Select Shop'),
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 13,
-                                  color: isDark
-                                      ? AppColors.darkTextMain
-                                      : AppColors.lightTextMain,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              isExpanded: true,
-                              icon: const Icon(
-                                Icons.arrow_drop_down,
-                                color: AppColors.primaryOrange,
-                              ),
-                              dropdownColor: isDark
+                            decoration: BoxDecoration(
+                              color: isDark
                                   ? AppColors.darkCard
                                   : AppColors.lightCard,
-                              items: shops.map((ShopModel shop) {
-                                return DropdownMenuItem<ShopModel>(
-                                  value: shop,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isDark
+                                    ? AppColors.darkBorder
+                                    : AppColors.lightBorder,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.storefront_rounded,
+                                  size: 18,
+                                  color: AppColors.primaryOrange,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
                                   child: Text(
-                                    '${shop.shopName} (${shop.shopCode.isNotEmpty ? shop.shopCode : "SH-${shop.id}"})',
+                                    selectedLabel,
                                     style: TextStyle(
+                                      fontWeight: FontWeight.w600,
                                       fontSize: 13,
-                                      fontWeight: FontWeight.w500,
                                       color: isDark
                                           ? AppColors.darkTextMain
                                           : AppColors.lightTextMain,
                                     ),
+                                    maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                );
-                              }).toList(),
-                              onChanged: (ShopModel? newShop) {
-                                if (newShop != null) {
-                                  setState(() {
-                                    _selectedShop = newShop;
-                                  });
-                                }
-                              },
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.search_rounded,
+                                  size: 18,
+                                  color: AppColors.primaryOrange,
+                                ),
+                                const Icon(
+                                  Icons.arrow_drop_down,
+                                  color: AppColors.primaryOrange,
+                                ),
+                              ],
                             ),
                           ),
                         );
@@ -3646,6 +3883,325 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                     ),
                   ],
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShopSearchSheet extends StatefulWidget {
+  final List<ShopModel> shops;
+  final int? selectedShopId;
+  final bool isDark;
+
+  const _ShopSearchSheet({
+    required this.shops,
+    required this.selectedShopId,
+    required this.isDark,
+  });
+
+  @override
+  State<_ShopSearchSheet> createState() => _ShopSearchSheetState();
+}
+
+class _ShopSearchSheetState extends State<_ShopSearchSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = widget.isDark;
+    final mainText = isDark ? AppColors.darkTextMain : AppColors.lightTextMain;
+    final subText = isDark ? AppColors.darkTextSub : AppColors.lightTextSub;
+    final inputBg = isDark ? AppColors.darkInput : AppColors.lightInput;
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+
+    final q = _query.trim().toLowerCase();
+    final filteredShops = q.isEmpty
+        ? widget.shops
+        : widget.shops.where((s) {
+            final code = s.shopCode.isNotEmpty ? s.shopCode : 'SH-${s.id}';
+            return s.shopName.toLowerCase().contains(q) ||
+                code.toLowerCase().contains(q) ||
+                s.ownerName.toLowerCase().contains(q) ||
+                s.phone.toLowerCase().contains(q) ||
+                s.address.toLowerCase().contains(q);
+          }).toList();
+
+    final mediaQuery = MediaQuery.of(context);
+    final availableHeight =
+        (mediaQuery.size.height - mediaQuery.viewInsets.bottom) * 0.82;
+    final maxSheetHeight = availableHeight.clamp(260.0, mediaQuery.size.height * 0.78);
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: mediaQuery.viewInsets.bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxSheetHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: subText.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 10, 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.storefront_rounded,
+                          color: AppColors.primaryOrange,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Select Shop',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: mainText,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryOrange.withValues(
+                              alpha: 0.14,
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${filteredShops.length}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.primaryOrange,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: inputBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: TextField(
+                    controller: _searchController,
+                    autofocus: true,
+                    onChanged: (val) => setState(() => _query = val),
+                    style: TextStyle(fontSize: 13, color: mainText),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Search shop by name, code, owner or phone...',
+                      hintStyle: TextStyle(fontSize: 12, color: subText),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        size: 19,
+                        color: AppColors.primaryOrange,
+                      ),
+                      suffixIcon: _query.isNotEmpty
+                          ? IconButton(
+                              icon: Icon(
+                                Icons.clear_rounded,
+                                size: 18,
+                                color: subText,
+                              ),
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                            )
+                          : null,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: filteredShops.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 36,
+                          horizontal: 20,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 36,
+                              color: subText.withValues(alpha: 0.6),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              widget.shops.isEmpty
+                                  ? 'No shops available on your route.'
+                                  : 'No shops found matching "$_query"',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 13, color: subText),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        itemCount: filteredShops.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, index) {
+                          final shop = filteredShops[index];
+                          final code = shop.shopCode.isNotEmpty
+                              ? shop.shopCode
+                              : 'SH-${shop.id}';
+                          final isSelected = widget.selectedShopId == shop.id;
+                          final detailParts = <String>[
+                            if (shop.ownerName.trim().isNotEmpty)
+                              shop.ownerName.trim(),
+                            if (shop.phone.trim().isNotEmpty) shop.phone.trim(),
+                          ];
+
+                          return InkWell(
+                            onTap: () => Navigator.pop(context, shop),
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? AppColors.primaryOrange.withValues(
+                                        alpha: 0.12,
+                                      )
+                                    : inputBg,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? AppColors.primaryOrange
+                                      : borderColor,
+                                  width: isSelected ? 1.4 : 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          (isSelected
+                                                  ? AppColors.primaryOrange
+                                                  : AppColors.cyanAccent)
+                                              .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(
+                                      Icons.storefront_rounded,
+                                      size: 18,
+                                      color: isSelected
+                                          ? AppColors.primaryOrange
+                                          : AppColors.cyanAccent,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                shop.shopName,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: mainText,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              code,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                                color: subText,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (detailParts.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            detailParts.join(' • '),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: subText,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  if (isSelected) ...[
+                                    const SizedBox(width: 8),
+                                    const Icon(
+                                      Icons.check_circle_rounded,
+                                      color: AppColors.primaryOrange,
+                                      size: 20,
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
               ),
             ],
           ),
