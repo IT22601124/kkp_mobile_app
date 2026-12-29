@@ -122,12 +122,15 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
     });
   }
 
+  double _roundCurrency(double value) => (value * 100).round() / 100.0;
+
   double get _totalBillPayable {
-    return _cartItems.fold(
+    final sum = _cartItems.fold(
       0.0,
       (sum, item) =>
           sum + ((item['unitPrice'] as double) * (item['qty'] as int)),
     );
+    return _roundCurrency(sum);
   }
 
   void _clearCart() {
@@ -214,7 +217,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Code: ${item.itemCode} â€¢ Stock: ${item.stock} ${item.unit}',
+                              'Code: ${item.itemCode} • Stock: ${item.stock} ${item.unit}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: AppColors.amberWarning,
@@ -643,12 +646,14 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                   bankAccountProvider.listBankAccounts.first.id;
             }
 
-            final double discount =
-                double.tryParse(discountController.text) ?? 0.0;
-            final double tax = double.tryParse(taxController.text) ?? 0.0;
-            final double totalAmount = (subtotal - discount + tax).clamp(
-              0.0,
-              double.infinity,
+            final double discount = _roundCurrency(
+              double.tryParse(discountController.text) ?? 0.0,
+            );
+            final double tax = _roundCurrency(
+              double.tryParse(taxController.text) ?? 0.0,
+            );
+            final double totalAmount = _roundCurrency(
+              (subtotal - discount + tax).clamp(0.0, double.infinity),
             );
 
             double paidAmount = 0.0;
@@ -658,11 +663,12 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
               paidAmount = 0.0;
               paymentsPayload = [];
               for (var sp in splitPayments) {
-                double amt =
-                    double.tryParse(sp['amount_controller'].text) ?? 0.0;
+                double amt = _roundCurrency(
+                  double.tryParse(sp['amount_controller'].text) ?? 0.0,
+                );
                 String pType = sp['payment_type'];
                 if (pType != 'CREDIT') {
-                  paidAmount += amt;
+                  paidAmount = _roundCurrency(paidAmount + amt);
                 }
                 final splitSlipPath = sp['slip_path']?.toString();
                 final splitSlipFile = sp['slip_file'] as XFile?;
@@ -684,12 +690,13 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                 });
               }
             } else {
-              paidAmount = double.tryParse(paidAmountController.text) ?? 0.0;
+              paidAmount = _roundCurrency(
+                double.tryParse(paidAmountController.text) ?? 0.0,
+              );
             }
 
-            final double dueAmount = (totalAmount - paidAmount).clamp(
-              0.0,
-              double.infinity,
+            final double dueAmount = _roundCurrency(
+              (totalAmount - paidAmount).clamp(0.0, double.infinity),
             );
 
             return Padding(
@@ -2151,7 +2158,32 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                   ),
-                                  onChanged: (_) => setModalState(() {}),
+                                  onChanged: (val) {
+                                    setModalState(() {
+                                      if (paymentType != 'CREDIT' &&
+                                          paymentType != 'SPLIT') {
+                                        final newDiscount = _roundCurrency(
+                                          double.tryParse(val) ?? 0.0,
+                                        );
+                                        final newTotal = _roundCurrency(
+                                          (subtotal - newDiscount + tax).clamp(
+                                            0.0,
+                                            double.infinity,
+                                          ),
+                                        );
+                                        final currentPaid = _roundCurrency(
+                                          double.tryParse(
+                                                paidAmountController.text,
+                                              ) ??
+                                              0.0,
+                                        );
+                                        if (currentPaid > newTotal) {
+                                          paidAmountController.text = newTotal
+                                              .toStringAsFixed(2);
+                                        }
+                                      }
+                                    });
+                                  },
                                 ),
                               ],
                             ),
@@ -2570,8 +2602,12 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                         ? formatIsoDate(selectedPaymentDueDate!)
                                         : null;
 
-                                    if (paidAmount < 0 ||
-                                        paidAmount > totalAmount) {
+                                    final int paidCents =
+                                        (paidAmount * 100).round();
+                                    final int totalCents =
+                                        (totalAmount * 100).round();
+                                    if (paidCents < 0 ||
+                                        paidCents > totalCents) {
                                       ScaffoldMessenger.of(
                                         context,
                                       ).showSnackBar(
@@ -3724,7 +3760,7 @@ class _InvoiceCreationScreenState extends State<InvoiceCreationScreen> {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          'LKR ${(cartItem['unitPrice'] as double).toStringAsFixed(2)} Ã— ${cartItem['qty']} = LKR ${lineTotal.toStringAsFixed(2)}',
+                                          'LKR ${(cartItem['unitPrice'] as double).toStringAsFixed(2)} × ${cartItem['qty']} = LKR ${lineTotal.toStringAsFixed(2)}',
                                           style: const TextStyle(
                                             fontSize: 11,
                                             color: AppColors.amberWarning,

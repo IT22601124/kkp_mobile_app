@@ -95,17 +95,22 @@ class SalesProvider extends ChangeNotifier {
     final requestKey = OfflineSyncService.generateUuidV4();
     final effectiveSaleDate =
         saleDate ?? DateTime.now().toString().split('.').first;
-    final subtotal = items.fold<double>(
-      0.0,
-      (sum, it) =>
-          sum +
-          (((it['quantity'] as num?)?.toDouble() ?? 0.0) *
-              ((it['unit_price'] as num?)?.toDouble() ?? 0.0)),
+    double roundCurrency(double value) => (value * 100).round() / 100.0;
+    final subtotal = roundCurrency(
+      items.fold<double>(
+        0.0,
+        (sum, it) =>
+            sum +
+            (((it['quantity'] as num?)?.toDouble() ?? 0.0) *
+                ((it['unit_price'] as num?)?.toDouble() ?? 0.0)),
+      ),
     );
-    final computedTotal = (subtotal - discount + tax).clamp(
-      0.0,
-      double.infinity,
+    final roundedDiscount = roundCurrency(discount);
+    final roundedTax = roundCurrency(tax);
+    final computedTotal = roundCurrency(
+      (subtotal - roundedDiscount + roundedTax).clamp(0.0, double.infinity),
     );
+    final roundedPaidAmount = roundCurrency(paidAmount);
 
     try {
       String? resolvedBankSlip = bankSlip;
@@ -148,9 +153,9 @@ class SalesProvider extends ChangeNotifier {
         if (paymentDueDate != null && paymentDueDate.isNotEmpty)
           'payment_due_date': paymentDueDate,
         'status': status,
-        'discount': discount,
-        'tax': tax,
-        'paid_amount': paidAmount,
+        'discount': roundedDiscount,
+        'tax': roundedTax,
+        'paid_amount': roundedPaidAmount,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
         'items': items,
         if (resolvedPayments != null && resolvedPayments.isNotEmpty)
@@ -211,9 +216,9 @@ class SalesProvider extends ChangeNotifier {
           if (paymentDueDate != null && paymentDueDate.isNotEmpty)
             'payment_due_date': paymentDueDate,
           'status': status,
-          'discount': discount,
-          'tax': tax,
-          'paid_amount': paidAmount,
+          'discount': roundedDiscount,
+          'tax': roundedTax,
+          'paid_amount': roundedPaidAmount,
           if (notes != null && notes.isNotEmpty) 'notes': notes,
           'items': items,
           if (offlinePayments != null && offlinePayments.isNotEmpty)
@@ -235,7 +240,9 @@ class SalesProvider extends ChangeNotifier {
           ...queuePayload,
           'sale_code': offlineSaleCode,
           'total_amount': computedTotal,
-          'due_amount': (computedTotal - paidAmount).clamp(0.0, double.infinity),
+          'due_amount': roundCurrency(
+            (computedTotal - roundedPaidAmount).clamp(0.0, double.infinity),
+          ),
           'offline_queued': true,
         };
         _addCreatedSaleToLoadedRange();
