@@ -472,20 +472,68 @@ class ShopProvider extends ChangeNotifier {
     }
   }
 
+  Future<String> _uploadCreditSlip(String filePath) async {
+    final formData = FormData.fromMap({
+      'slip': await MultipartFile.fromFile(filePath),
+    });
+    final response = await _dioClient.post(
+      ApiRoutes.uploadBankSlipUrl,
+      data: formData,
+    );
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      final data = response.data;
+      if (data is Map && data['data'] is Map) {
+        final path = data['data']['path']?.toString();
+        if (path != null && path.isNotEmpty) return path;
+      }
+      if (data is Map && data['path'] != null) {
+        return data['path'].toString();
+      }
+    }
+    throw Exception('Failed to upload payment slip.');
+  }
+
   Future<bool> settleCredit({
     required int shopId,
     required double amount,
     String? shopName,
+    String paymentType = 'CASH',
+    int? bankAccountId,
+    String? referenceNumber,
+    String? bankSlip,
+    String? bankSlipFilePath,
   }) async {
     isLoading = true;
     lastOperationQueuedOffline = false;
     lastCreditError = null;
     notifyListeners();
     final requestKey = OfflineSyncService.generateUuidV4();
+    final normalizedType = paymentType.trim().toUpperCase();
+    final trimmedRef = referenceNumber?.trim();
+    String? resolvedSlip =
+        (bankSlip != null && bankSlip.trim().isNotEmpty) ? bankSlip.trim() : null;
+
     try {
+      if (resolvedSlip == null &&
+          bankSlipFilePath != null &&
+          bankSlipFilePath.isNotEmpty) {
+        resolvedSlip = await _uploadCreditSlip(bankSlipFilePath);
+      }
+
+      final payload = <String, dynamic>{
+        'amount': amount,
+        'request_key': requestKey,
+        'payment_type': normalizedType,
+        'bank_account_id': ?bankAccountId,
+        if (trimmedRef != null && trimmedRef.isNotEmpty)
+          'reference_number': trimmedRef,
+        if (resolvedSlip != null && resolvedSlip.isNotEmpty)
+          'bank_slip': resolvedSlip,
+      };
+
       final response = await _dioClient.post(
         '${ApiRoutes.settleCreditUrl}/$shopId/settle-credit',
-        data: {'amount': amount, 'request_key': requestKey},
+        data: payload,
       );
 
       if (response.statusCode == 200) {
@@ -516,15 +564,33 @@ class ShopProvider extends ChangeNotifier {
       return false;
     } on DioException catch (e) {
       if (OfflineSyncService.isNetworkError(e)) {
+        final persistedSlipPath = (resolvedSlip == null &&
+                bankSlipFilePath != null &&
+                bankSlipFilePath.isNotEmpty)
+            ? await OfflineSyncService().persistSlipFileForOffline(
+                bankSlipFilePath,
+              )
+            : null;
+        final methodLabel = normalizedType == 'ONLINE'
+            ? 'Bank Transfer'
+            : (normalizedType == 'CHEQUE' ? 'Cheque' : 'Cash');
         await OfflineSyncService().enqueue(
           id: requestKey,
           type: SyncItemType.settleCredit,
-          title: 'Credit Collection • ${shopName ?? 'Shop #$shopId'}',
+          title: 'Credit ($methodLabel) • ${shopName ?? 'Shop #$shopId'}',
           subtitle: 'LKR ${amount.toStringAsFixed(2)}',
           payload: {
             'shop_id': shopId,
             'amount': amount,
             'request_key': requestKey,
+            'payment_type': normalizedType,
+            'bank_account_id': ?bankAccountId,
+            if (trimmedRef != null && trimmedRef.isNotEmpty)
+              'reference_number': trimmedRef,
+            if (resolvedSlip != null && resolvedSlip.isNotEmpty)
+              'bank_slip': resolvedSlip,
+            if (persistedSlipPath != null && persistedSlipPath.isNotEmpty)
+              'bank_slip_file_path': persistedSlipPath,
           },
         );
         // Optimistically update local credit shop & route shop balances

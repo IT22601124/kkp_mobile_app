@@ -1079,6 +1079,12 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     final creditCollected = _parseDouble(
       _settlementData?['total_credit_collected'],
     );
+    final creditChequesCollected = _parseDouble(
+      _settlementData?['credit_cheques_collected'],
+    );
+    final creditOnlineCollected = _parseDouble(
+      _settlementData?['credit_online_collected'],
+    );
     final bankDeposits = ((_settlementData?['bank_deposits'] as List?) ?? [])
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
@@ -1366,24 +1372,35 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                           'Cheque Collections',
                           'LKR ${chequesCollected.toStringAsFixed(2)}',
                           isDark,
+                          subtitle: creditChequesCollected > 0
+                              ? 'Includes Credit LKR ${creditChequesCollected.toStringAsFixed(2)}'
+                              : null,
                         ),
                         const SizedBox(height: 8),
                         _buildCashRow(
-                          'Online / Card Collections',
+                          creditOnlineCollected > 0
+                              ? 'Online / Bank Collections'
+                              : 'Online / Card Collections',
                           'LKR ${onlineCollected.toStringAsFixed(2)}',
                           isDark,
+                          subtitle: creditOnlineCollected > 0
+                              ? 'Includes Credit LKR ${creditOnlineCollected.toStringAsFixed(2)}'
+                              : null,
                         ),
                         const Divider(height: 20),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'TOTAL PAYMENTS TODAY:',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: AppColors.emeraldSuccess,
+                            const Expanded(
+                              child: Text(
+                                'TOTAL PAYMENTS TODAY:',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.emeraldSuccess,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               'LKR ${totalCollected.toStringAsFixed(2)}',
                               style: const TextStyle(
@@ -1868,17 +1885,43 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     }
   }
 
-  Widget _buildCashRow(String title, String amount, bool isDark) {
+  Widget _buildCashRow(
+    String title,
+    String amount,
+    bool isDark, {
+    String? subtitle,
+  }) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 13,
-            color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
+                ),
+              ),
+              if (subtitle != null && subtitle.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.cyanAccent,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
+        const SizedBox(width: 8),
         Text(
           amount,
           style: const TextStyle(
@@ -1901,14 +1944,17 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-            color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+              color: isDark ? AppColors.darkTextSub : AppColors.lightTextSub,
+            ),
           ),
         ),
+        const SizedBox(width: 8),
         Text(
           amount,
           style: TextStyle(

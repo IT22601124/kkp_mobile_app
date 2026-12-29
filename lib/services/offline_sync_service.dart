@@ -624,14 +624,24 @@ class OfflineSyncService extends ChangeNotifier {
         break;
 
       case SyncItemType.settleCredit:
-        final shopId = item.payload['shop_id'];
-        final amount = item.payload['amount'];
+        final payload = Map<String, dynamic>.from(item.payload);
+        final shopId = payload.remove('shop_id');
+        payload['request_key'] = item.id;
+        payload['payment_type'] =
+            (payload['payment_type'] ?? 'CASH').toString().toUpperCase();
+
+        final localSlipPath = payload.remove('bank_slip_file_path')?.toString();
+        final existingSlip = payload['bank_slip']?.toString();
+        if ((existingSlip == null || existingSlip.isEmpty) &&
+            localSlipPath != null &&
+            localSlipPath.isNotEmpty &&
+            await File(localSlipPath).exists()) {
+          payload['bank_slip'] = await _uploadSlipFile(localSlipPath);
+        }
+
         await _dioClient.post(
           '${ApiRoutes.settleCreditUrl}/$shopId/settle-credit',
-          data: {
-            'amount': amount,
-            'request_key': item.id,
-          },
+          data: payload,
         );
         break;
 
@@ -643,7 +653,10 @@ class OfflineSyncService extends ChangeNotifier {
   }
 
   Future<void> _cleanupItemFiles(SyncQueueItem item) async {
-    if (item.type != SyncItemType.createSale) return;
+    if (item.type != SyncItemType.createSale &&
+        item.type != SyncItemType.settleCredit) {
+      return;
+    }
     await _cleanupPersistedSlip(item.payload['bank_slip_file_path']?.toString());
     if (item.payload['payments'] is List) {
       for (final raw in (item.payload['payments'] as List)) {
