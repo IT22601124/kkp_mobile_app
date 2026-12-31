@@ -379,15 +379,20 @@ class SalesProvider extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, dynamic>?> getDailySettlement() async {
+  Future<Map<String, dynamic>?> getDailySettlement({String? date}) async {
     isLoading = true;
     notifyListeners();
     try {
+      final now = DateTime.now();
+      final resolvedDate =
+          (date != null && date.trim().isNotEmpty)
+              ? date.trim()
+              : '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
       final response = await _dioClient.get(
         ApiRoutes.dailySettlementUrl,
         queryParameters: {
           'live': true,
-          'date': DateTime.now().toIso8601String().split('T').first,
+          'date': resolvedDate,
         },
       );
       if (response.statusCode == 200) {

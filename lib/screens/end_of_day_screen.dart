@@ -26,16 +26,52 @@ class EndOfDayScreen extends StatefulWidget {
 class _EndOfDayScreenState extends State<EndOfDayScreen> {
   Map<String, dynamic>? _settlementData;
   bool _isLoading = true;
+  late DateTime _selectedDate;
+
+  static DateTime _dateOnly(DateTime dt) =>
+      DateTime(dt.year, dt.month, dt.day);
+
+  static String _formatIsoDate(DateTime dt) =>
+      '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  String get _selectedDateStr => _formatIsoDate(_selectedDate);
+  DateTime get _todayDate => _dateOnly(DateTime.now());
+  bool get _isViewingToday => _selectedDateStr == _formatIsoDate(_todayDate);
 
   @override
   void initState() {
     super.initState();
+    _selectedDate = _dateOnly(DateTime.now());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _fetchSettlementData();
         _loadBranchBankAccounts();
       }
     });
+  }
+
+  Future<void> _selectDate(DateTime date) async {
+    final normalized = _dateOnly(date);
+    final clamped = normalized.isAfter(_todayDate) ? _todayDate : normalized;
+    if (_formatIsoDate(clamped) == _selectedDateStr && _settlementData != null) {
+      return;
+    }
+    setState(() => _selectedDate = clamped);
+    await _fetchSettlementData();
+  }
+
+  Future<void> _pickDateFromCalendar() async {
+    final today = _todayDate;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate.isAfter(today) ? today : _selectedDate,
+      firstDate: DateTime(2025, 1, 1),
+      lastDate: today,
+      helpText: 'Select Settlement Sheet Date',
+    );
+    if (picked != null && mounted) {
+      await _selectDate(picked);
+    }
   }
 
   Future<void> _loadBranchBankAccounts() async {
@@ -50,11 +86,14 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
 
   Future<void> _fetchSettlementData() async {
     if (!mounted) return;
+    final requestedDate = _selectedDateStr;
     setState(() {
       _isLoading = true;
       _settlementData = null;
     });
-    final data = await context.read<SalesProvider>().getDailySettlement();
+    final data = await context.read<SalesProvider>().getDailySettlement(
+      date: requestedDate,
+    );
     const requiredTotals = [
       'total_sales_value',
       'total_cash_collected',
@@ -72,7 +111,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
         requiredTotals.every(
           (key) => num.tryParse(data[key]?.toString() ?? '')?.isFinite == true,
         );
-    if (!mounted) return;
+    if (!mounted || requestedDate != _selectedDateStr) return;
     setState(() {
       _settlementData = valid ? data : null;
       _isLoading = false;
@@ -915,9 +954,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     if (rawStatus == 'APPROVED') return;
 
     final remainingCash = _computeRemainingCashInHand(_settlementData!);
-    final dateStr =
-        _settlementData?['date']?.toString() ??
-        DateTime.now().toString().split(' ').first;
+    final dateStr = _settlementData?['date']?.toString() ?? _selectedDateStr;
 
     if (remainingCash > 0) {
       final outcome = await _showTransferCashToBankModal(
@@ -938,8 +975,7 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     final data = _settlementData;
     if (data == null || !mounted) return;
 
-    final dateStr =
-        data['date']?.toString() ?? DateTime.now().toString().split(' ').first;
+    final dateStr = data['date']?.toString() ?? _selectedDateStr;
     final shopsVisited = (data['shops_visited_count'] as int?) ?? 0;
     final totalSalesValue = _parseDouble(data['total_sales_value']);
     final cashCollected = _parseDouble(data['total_cash_collected']);
@@ -1055,8 +1091,12 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
     final mainText = isDark ? AppColors.darkTextMain : AppColors.lightTextMain;
     final subText = isDark ? AppColors.darkTextSub : AppColors.lightTextSub;
 
-    final dateStr =
-        _settlementData?['date'] ?? DateTime.now().toString().split(' ').first;
+    final dateStr = _settlementData?['date']?.toString() ?? _selectedDateStr;
+    final unsubmittedPastDates =
+        ((_settlementData?['unsubmitted_past_dates'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
     final double totalSalesValue = _parseDouble(
       _settlementData?['total_sales_value'],
     );
@@ -1145,60 +1185,299 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // DSR Daily Settlement Sheet Banner
+                // DSR Daily Settlement Sheet Banner with Date Picker
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: isDark ? AppColors.darkCard : AppColors.lightCard,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: isDark
-                          ? AppColors.darkBorder
-                          : AppColors.lightBorder,
+                      color: !_isViewingToday
+                          ? AppColors.amberWarning.withValues(alpha: 0.7)
+                          : (isDark
+                                ? AppColors.darkBorder
+                                : AppColors.lightBorder),
                     ),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Text(
-                            'Date: $dateStr',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.primaryOrange,
+                          IconButton(
+                            onPressed: _isLoading
+                                ? null
+                                : () => _selectDate(
+                                    _selectedDate.subtract(
+                                      const Duration(days: 1),
+                                    ),
+                                  ),
+                            icon: const Icon(Icons.chevron_left_rounded),
+                            tooltip: 'Previous Day',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
+                            ),
+                          ),
+                          Expanded(
+                            child: InkWell(
+                              onTap: _isLoading ? null : _pickDateFromCalendar,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.primaryOrange.withValues(
+                                    alpha: 0.1,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: AppColors.primaryOrange.withValues(
+                                      alpha: 0.35,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(
+                                      Icons.calendar_month_outlined,
+                                      size: 16,
+                                      color: AppColors.primaryOrange,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        dateStr,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.primaryOrange,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    const Icon(
+                                      Icons.arrow_drop_down,
+                                      size: 18,
+                                      color: AppColors.primaryOrange,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: (_isLoading || _isViewingToday)
+                                ? null
+                                : () => _selectDate(
+                                    _selectedDate.add(const Duration(days: 1)),
+                                  ),
+                            icon: const Icon(Icons.chevron_right_rounded),
+                            tooltip: 'Next Day',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 32,
+                              minHeight: 32,
                             ),
                           ),
                         ],
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusBadgeColor.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: statusBadgeColor.withValues(alpha: 0.5),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusBadgeColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: statusBadgeColor.withValues(alpha: 0.5),
+                              ),
+                            ),
+                            child: Text(
+                              statusBadgeText,
+                              style: TextStyle(
+                                color: statusBadgeColor,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          statusBadgeText,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: statusBadgeColor,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                          if (!_isViewingToday) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.amberWarning.withValues(
+                                  alpha: 0.16,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Text(
+                                'PAST DATE',
+                                style: TextStyle(
+                                  color: AppColors.amberWarning,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              onTap: _isLoading
+                                  ? null
+                                  : () => _selectDate(_todayDate),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.cyanAccent.withValues(
+                                    alpha: 0.15,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Text(
+                                  'Back to Today',
+                                  style: TextStyle(
+                                    color: AppColors.cyanAccent,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
                 ),
+
+                if (unsubmittedPastDates.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(13),
+                    decoration: BoxDecoration(
+                      color: AppColors.roseDanger.withValues(alpha: 0.11),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.roseDanger.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.warning_amber_rounded,
+                              color: AppColors.roseDanger,
+                              size: 19,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Unsubmitted Previous ${unsubmittedPastDates.length == 1 ? 'Day' : 'Days'} (${unsubmittedPastDates.length})',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.roseDanger,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Tap a date below to open and submit its missed settlement sheet so those sales and collections can be approved.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: subText,
+                            height: 1.35,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: unsubmittedPastDates.map((entry) {
+                            final missedDateStr =
+                                entry['date']?.toString() ?? '';
+                            final missedStatus =
+                                entry['status']?.toString().toUpperCase() ??
+                                'MISSING';
+                            final isSelectedMissed =
+                                missedDateStr == _selectedDateStr;
+                            final salesCount = _parseInt(entry['sales_count']);
+                            final statusTag = missedStatus == 'REJECTED'
+                                ? 'Revision'
+                                : 'Missed';
+                            final label = salesCount > 0
+                                ? '$missedDateStr • $statusTag ($salesCount)'
+                                : '$missedDateStr • $statusTag';
+
+                            return InkWell(
+                              onTap: () {
+                                final parsed = DateTime.tryParse(missedDateStr);
+                                if (parsed != null) {
+                                  _selectDate(parsed);
+                                }
+                              },
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSelectedMissed
+                                      ? AppColors.roseDanger
+                                      : (isDark
+                                            ? AppColors.darkCard
+                                            : Colors.white),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: AppColors.roseDanger.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: isSelectedMissed
+                                        ? Colors.white
+                                        : AppColors.roseDanger,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
 
                 if (_isLoading)
@@ -1211,9 +1490,11 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                     ),
                   )
                 else ...[
-                  const Text(
-                    '1. Product Sales Matrix Today',
-                    style: TextStyle(
+                  Text(
+                    _isViewingToday
+                        ? '1. Product Sales Matrix Today'
+                        : '1. Product Sales Matrix ($dateStr)',
+                    style: const TextStyle(
                       fontSize: 15,
                       color: AppColors.primaryOrange,
                     ),
@@ -1391,10 +1672,12 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                'TOTAL PAYMENTS TODAY:',
-                                style: TextStyle(
+                                _isViewingToday
+                                    ? 'TOTAL PAYMENTS TODAY:'
+                                    : 'TOTAL PAYMENTS ($dateStr):',
+                                style: const TextStyle(
                                   fontSize: 12,
                                   color: AppColors.emeraldSuccess,
                                 ),
@@ -1736,21 +2019,27 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                     child: Column(
                       children: [
                         _buildReconRow(
-                          'Today Sales Revenue:',
+                          _isViewingToday
+                              ? 'Today Sales Revenue:'
+                              : 'Sales Revenue ($dateStr):',
                           'LKR ${totalSalesValue.toStringAsFixed(2)}',
                           isDark,
                           mainText,
                         ),
                         const SizedBox(height: 8),
                         _buildReconRow(
-                          'Today Credit Issued (+):',
+                          _isViewingToday
+                              ? 'Today Credit Issued (+):'
+                              : 'Credit Issued ($dateStr) (+):',
                           '+LKR ${creditIssued.toStringAsFixed(2)}',
                           isDark,
                           AppColors.primaryOrange,
                         ),
                         const SizedBox(height: 8),
                         _buildReconRow(
-                          'Today Payments Collected (-):',
+                          _isViewingToday
+                              ? 'Today Payments Collected (-):'
+                              : 'Payments Collected ($dateStr) (-):',
                           '-LKR ${totalCollected.toStringAsFixed(2)}',
                           isDark,
                           AppColors.emeraldSuccess,
@@ -1822,10 +2111,17 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  icon: const Icon(Icons.send, color: Colors.white),
-                  label: const Text(
-                    'Submit Settlement Sheet to Agent',
-                    style: TextStyle(
+                  icon: Icon(
+                    isApproved ? Icons.verified_rounded : Icons.send,
+                    color: Colors.white,
+                  ),
+                  label: Text(
+                    isApproved
+                        ? 'Settlement Approved ($dateStr)'
+                        : (_isViewingToday
+                              ? 'Submit Settlement Sheet to Agent'
+                              : 'Submit Missed Sheet ($dateStr)'),
+                    style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
@@ -1869,10 +2165,10 @@ class _EndOfDayScreenState extends State<EndOfDayScreen> {
       if (result != null && mounted) {
         AppSnackBar.showSuccess(
           context,
-          title: 'Settlement Saved',
-          message: 'Daily Settlement Sheet successfully saved to database!',
+          title: 'Settlement Submitted',
+          message: 'Settlement sheet for $dateStr submitted to Agent!',
         );
-        _fetchSettlementData();
+        await _fetchSettlementData();
       }
     } catch (e) {
       if (mounted) {
